@@ -1,0 +1,19 @@
+# Portable toolchain & Gradle cache
+.tools/
+
+# Node & build outputs
+node_modules/
+dist/
+coverage/
+
+# Android generated / build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+*.apk
+
+# OS
+.DS_Store
+Thumbs.db

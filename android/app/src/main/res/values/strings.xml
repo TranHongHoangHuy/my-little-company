@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">My Little Company</string>
+    <string name="title_activity_main">My Little Company</string>
+    <string name="package_name">vn.mylittlecompany.app</string>
+    <string name="custom_url_scheme">vn.mylittlecompany.app</string>
+</resources>
