@@ -1,0 +1,312 @@
+import { useFrame } from '@react-three/fiber';
+import { useRef } from 'react';
+import * as THREE from 'three';
+import { sampleCharacterPose } from '../../simulation/animator';
+import type { AgentSnapshot } from '../../simulation/officeWorld';
+
+interface ChibiCharacterMeshProps {
+  agent: AgentSnapshot;
+}
+
+const CASH_INDICES = [0, 1, 2, 3, 4, 5];
+
+export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
+  const rootRef = useRef<THREE.Group>(null);
+  const bodyRef = useRef<THREE.Group>(null);
+  const headRef = useRef<THREE.Group>(null);
+  const leftArmRef = useRef<THREE.Group>(null);
+  const rightArmRef = useRef<THREE.Group>(null);
+  const leftLegRef = useRef<THREE.Group>(null);
+  const rightLegRef = useRef<THREE.Group>(null);
+
+  const carryGroupRef = useRef<THREE.Group>(null);
+  const cashStackRefs = useRef<Array<THREE.Group | null>>([]);
+  const docGroupRef = useRef<THREE.Group>(null);
+  const suitcaseRef = useRef<THREE.Group>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+
+  useFrame(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    root.position.set(agent.x, 0.05, agent.z);
+    root.rotation.y = agent.rotationY;
+
+    const pose = sampleCharacterPose(agent.animState, agent.animPhase, agent.carryStacks);
+
+    if (bodyRef.current) {
+      bodyRef.current.position.y = pose.rootY;
+      bodyRef.current.rotation.x = pose.bodyTiltX;
+      bodyRef.current.rotation.z = pose.bodyTiltZ;
+    }
+    if (headRef.current) {
+      headRef.current.rotation.x = pose.headPitch;
+      headRef.current.rotation.y = pose.headYaw;
+    }
+    if (leftArmRef.current) {
+      leftArmRef.current.rotation.x = pose.leftArmX;
+      leftArmRef.current.rotation.z = pose.leftArmZ;
+    }
+    if (rightArmRef.current) {
+      rightArmRef.current.rotation.x = pose.rightArmX;
+      rightArmRef.current.rotation.z = pose.rightArmZ;
+    }
+    if (leftLegRef.current) {
+      leftLegRef.current.rotation.x = pose.leftLegX;
+    }
+    if (rightLegRef.current) {
+      rightLegRef.current.rotation.x = pose.rightLegX;
+    }
+
+    // Carried Money / Documents / Suitcase
+    if (carryGroupRef.current) {
+      const hasCarry = agent.carriedItem !== null;
+      carryGroupRef.current.visible = hasCarry;
+      if (hasCarry) {
+        const isSuitcase = agent.carriedItem === 'SUITCASE_CASH';
+        const isDoc = agent.carriedItem === 'DIGITAL_DOC';
+        if (suitcaseRef.current) suitcaseRef.current.visible = isSuitcase;
+        if (docGroupRef.current) docGroupRef.current.visible = isDoc;
+
+        for (let i = 0; i < CASH_INDICES.length; i++) {
+          const stack = cashStackRefs.current[i];
+          if (stack) {
+            stack.visible = !isSuitcase && !isDoc && i < agent.carryStacks;
+          }
+        }
+      }
+    }
+
+    // Overhead Accounting Approval Ring
+    if (ringRef.current) {
+      const progress = agent.approvalProgress;
+      ringRef.current.visible = progress !== null;
+      if (progress !== null) {
+        const scale = 0.65 + progress * 0.5;
+        ringRef.current.scale.set(scale, scale, 1);
+        ringRef.current.rotation.z = progress * Math.PI * 2;
+      }
+    }
+  });
+
+  const { profile } = agent;
+  const bottomColor = profile.isFemale ? '#1E293B' : '#475569';
+
+  return (
+    <group ref={rootRef} position={[agent.x, 0.05, agent.z]}>
+      {/* Soft Ground Contact Shadow */}
+      <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[0.32, 16]} />
+        <meshBasicMaterial color="#0F172A" transparent opacity={0.18} />
+      </mesh>
+
+      <group ref={bodyRef}>
+        {/* Legs */}
+        <group ref={leftLegRef} position={[-0.1, 0.34, 0]}>
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.065, 0.14, 4, 8]} />
+            <meshStandardMaterial color={profile.isFemale ? '#FDE2C8' : bottomColor} />
+          </mesh>
+          <mesh position={[0, -0.29, 0.03]}>
+            <boxGeometry args={[0.11, 0.07, 0.17]} />
+            <meshStandardMaterial color="#3F2E26" />
+          </mesh>
+        </group>
+        <group ref={rightLegRef} position={[0.1, 0.34, 0]}>
+          <mesh position={[0, -0.15, 0]}>
+            <capsuleGeometry args={[0.065, 0.14, 4, 8]} />
+            <meshStandardMaterial color={profile.isFemale ? '#FDE2C8' : bottomColor} />
+          </mesh>
+          <mesh position={[0, -0.29, 0.03]}>
+            <boxGeometry args={[0.11, 0.07, 0.17]} />
+            <meshStandardMaterial color="#3F2E26" />
+          </mesh>
+        </group>
+
+        {/* Skirt (for female office look) or belt */}
+        {profile.isFemale ? (
+          <mesh position={[0, 0.38, 0]}>
+            <cylinderGeometry args={[0.17, 0.21, 0.2, 12]} />
+            <meshStandardMaterial color={bottomColor} />
+          </mesh>
+        ) : (
+          <mesh position={[0, 0.39, 0]}>
+            <cylinderGeometry args={[0.17, 0.17, 0.06, 12]} />
+            <meshStandardMaterial color="#1E293B" />
+          </mesh>
+        )}
+
+        {/* Shirt Torso */}
+        <mesh position={[0, 0.6, 0]}>
+          <capsuleGeometry args={[0.18, 0.2, 6, 12]} />
+          <meshStandardMaterial color={profile.shirtColor} roughness={0.7} />
+        </mesh>
+
+        {/* Blue Lanyard & White ID Badge (matching character concept sheets) */}
+        <mesh position={[0, 0.68, 0.14]} rotation={[0.25, 0, 0]}>
+          <boxGeometry args={[0.06, 0.14, 0.02]} />
+          <meshStandardMaterial color="#2563EB" />
+        </mesh>
+        <mesh position={[0, 0.56, 0.185]}>
+          <boxGeometry args={[0.09, 0.12, 0.02]} />
+          <meshStandardMaterial color="#FFFFFF" />
+        </mesh>
+
+        {/* Left & Right Arms */}
+        <group ref={leftArmRef} position={[-0.22, 0.72, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <capsuleGeometry args={[0.052, 0.16, 4, 8]} />
+            <meshStandardMaterial color={profile.shirtColor} />
+          </mesh>
+          <mesh position={[0, -0.24, 0]}>
+            <sphereGeometry args={[0.055, 8, 8]} />
+            <meshStandardMaterial color="#FDE2C8" />
+          </mesh>
+        </group>
+        <group ref={rightArmRef} position={[0.22, 0.72, 0]}>
+          <mesh position={[0, -0.13, 0]}>
+            <capsuleGeometry args={[0.052, 0.16, 4, 8]} />
+            <meshStandardMaterial color={profile.shirtColor} />
+          </mesh>
+          <mesh position={[0, -0.24, 0]}>
+            <sphereGeometry args={[0.055, 8, 8]} />
+            <meshStandardMaterial color="#FDE2C8" />
+          </mesh>
+        </group>
+
+        {/* Carried Items Container */}
+        <group ref={carryGroupRef} position={[0, 0.62, 0.3]} visible={false}>
+          {CASH_INDICES.map((idx) => (
+            <group
+              key={`carry_cash_${idx}`}
+              ref={(el) => {
+                cashStackRefs.current[idx] = el;
+              }}
+              position={[0, idx * 0.075, 0]}
+            >
+              <mesh>
+                <boxGeometry args={[0.28, 0.065, 0.17]} />
+                <meshStandardMaterial color="#16A34A" />
+              </mesh>
+              <mesh>
+                <boxGeometry args={[0.08, 0.068, 0.175]} />
+                <meshStandardMaterial color="#F8FAFC" />
+              </mesh>
+            </group>
+          ))}
+
+          <group ref={docGroupRef} visible={false}>
+            {[0, 1, 2].map((idx) => (
+              <mesh key={`doc_${idx}`} position={[0, idx * 0.06, 0]}>
+                <boxGeometry args={[0.26, 0.045, 0.22]} />
+                <meshStandardMaterial color={idx % 2 === 0 ? '#DBEAFE' : '#3B82F6'} />
+              </mesh>
+            ))}
+          </group>
+
+          <group ref={suitcaseRef} visible={false}>
+            <mesh position={[0, 0.08, 0]}>
+              <boxGeometry args={[0.36, 0.22, 0.14]} />
+              <meshStandardMaterial color="#065F46" metalness={0.3} roughness={0.4} />
+            </mesh>
+            <mesh position={[0, 0.21, 0]}>
+              <boxGeometry args={[0.14, 0.04, 0.04]} />
+              <meshStandardMaterial color="#F59E0B" metalness={0.6} />
+            </mesh>
+          </group>
+        </group>
+
+        {/* Chibi Oversized Head */}
+        <group ref={headRef} position={[0, 1.07, 0]}>
+          {/* Face Sphere */}
+          <mesh>
+            <sphereGeometry args={[0.28, 16, 16]} />
+            <meshStandardMaterial color="#FDE2C8" roughness={0.75} />
+          </mesh>
+
+          {/* Eyes + Specular Dots */}
+          <mesh position={[-0.095, -0.01, 0.25]}>
+            <sphereGeometry args={[0.036, 8, 8]} />
+            <meshStandardMaterial color="#1E1B18" roughness={0.2} />
+          </mesh>
+          <mesh position={[0.095, -0.01, 0.25]}>
+            <sphereGeometry args={[0.036, 8, 8]} />
+            <meshStandardMaterial color="#1E1B18" roughness={0.2} />
+          </mesh>
+          <mesh position={[-0.085, 0.005, 0.278]}>
+            <sphereGeometry args={[0.012, 6, 6]} />
+            <meshBasicMaterial color="#FFFFFF" />
+          </mesh>
+          <mesh position={[0.105, 0.005, 0.278]}>
+            <sphereGeometry args={[0.012, 6, 6]} />
+            <meshBasicMaterial color="#FFFFFF" />
+          </mesh>
+
+          {/* Warm Blush Cheeks */}
+          <mesh position={[-0.16, -0.06, 0.21]}>
+            <sphereGeometry args={[0.035, 8, 8]} />
+            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.65} />
+          </mesh>
+          <mesh position={[0.16, -0.06, 0.21]}>
+            <sphereGeometry args={[0.035, 8, 8]} />
+            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.65} />
+          </mesh>
+
+          {/* Optional Glasses (matching concept sheet) */}
+          {profile.hasGlasses && (
+            <group position={[0, -0.01, 0.27]}>
+              <mesh position={[-0.095, 0, 0]}>
+                <boxGeometry args={[0.12, 0.08, 0.015]} />
+                <meshBasicMaterial color="#1E293B" wireframe />
+              </mesh>
+              <mesh position={[0.095, 0, 0]}>
+                <boxGeometry args={[0.12, 0.08, 0.015]} />
+                <meshBasicMaterial color="#1E293B" wireframe />
+              </mesh>
+              <mesh position={[0, 0.015, 0]}>
+                <boxGeometry args={[0.06, 0.016, 0.015]} />
+                <meshBasicMaterial color="#1E293B" />
+              </mesh>
+            </group>
+          )}
+
+          {/* Hair Style */}
+          <mesh position={[0, 0.08, -0.03]}>
+            <sphereGeometry args={[0.295, 14, 14]} />
+            <meshStandardMaterial color={profile.hairColor} roughness={0.8} />
+          </mesh>
+          {profile.hairStyle === 'wavy' && (
+            <>
+              <mesh position={[-0.08, 0.27, 0.14]}>
+                <sphereGeometry args={[0.12, 10, 10]} />
+                <meshStandardMaterial color={profile.hairColor} roughness={0.8} />
+              </mesh>
+              <mesh position={[0.09, 0.26, 0.13]}>
+                <sphereGeometry args={[0.11, 10, 10]} />
+                <meshStandardMaterial color={profile.hairColor} roughness={0.8} />
+              </mesh>
+            </>
+          )}
+          {profile.hairStyle === 'bob' && (
+            <>
+              <mesh position={[-0.22, -0.08, -0.02]}>
+                <capsuleGeometry args={[0.09, 0.16, 6, 8]} />
+                <meshStandardMaterial color={profile.hairColor} roughness={0.8} />
+              </mesh>
+              <mesh position={[0.22, -0.08, -0.02]}>
+                <capsuleGeometry args={[0.09, 0.16, 6, 8]} />
+                <meshStandardMaterial color={profile.hairColor} roughness={0.8} />
+              </mesh>
+            </>
+          )}
+        </group>
+
+        {/* Overhead Accounting Approval Progress Ring */}
+        <mesh ref={ringRef} position={[0, 1.56, 0]} visible={false}>
+          <torusGeometry args={[0.18, 0.035, 8, 20]} />
+          <meshBasicMaterial color="#10B981" />
+        </mesh>
+      </group>
+    </group>
+  );
+}
