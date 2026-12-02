@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { BottomNav } from './components/hud/BottomNav';
 import { TopHud } from './components/hud/TopHud';
 import { HistoryScreen } from './components/history/HistoryScreen';
-import { OfficePreviewStage } from './components/office/OfficePreviewStage';
+import { Office3DStage } from './components/office3d/Office3DStage';
 import { QuickAddSheet } from './components/quick-add/QuickAddSheet';
 import { ReportsScreen } from './components/reports/ReportsScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
@@ -13,6 +13,7 @@ export function App() {
   const isReady = useAppStore((s) => s.isReady);
   const initError = useAppStore((s) => s.initError);
   const activeTab = useAppStore((s) => s.activeTab);
+  const quickAddOpen = useAppStore((s) => s.quickAddOpen);
   const initApp = useAppStore((s) => s.initApp);
 
   useEffect(() => {
@@ -45,7 +46,11 @@ export function App() {
     <main className="mx-auto flex h-full w-full max-w-md flex-col bg-slate-100/80">
       <TopHud />
 
-      {activeTab === 'OFFICE' && <OfficePreviewStage />}
+      <Office3DStage
+        visible={activeTab === 'OFFICE'}
+        paused={activeTab !== 'OFFICE' || quickAddOpen}
+      />
+
       {activeTab === 'HISTORY' && <HistoryScreen />}
       {activeTab === 'REPORTS' && <ReportsScreen />}
       {activeTab === 'SHOP' && <ShopPreviewScreen />}

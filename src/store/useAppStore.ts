@@ -61,6 +61,7 @@ export interface AppStoreState {
   toggleHideBalance: () => Promise<void>;
   setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
   setSimSpeed: (speed: SimSpeed) => void;
+  subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
   dismissFloatingJob: (jobId: string) => void;
   skipAllJobs: () => void;
 
@@ -297,6 +298,10 @@ export function createAppStore() {
       },
 
       setSimSpeed: (speed) => set({ simSpeed: speed }),
+      subscribeSimulationJobs: (listener) => {
+        if (!services) return () => {};
+        return services.bus.subscribe(listener);
+      },
       dismissFloatingJob: (jobId) =>
         set((state) => ({
           floatingJobs: state.floatingJobs.filter((j) => j.jobId !== jobId),
