@@ -1,0 +1,68 @@
+import { formatVnd } from './formatters';
+import type {
+  AnimationTier,
+  CarryVisual,
+  OfficeJobEvent,
+  RoomId,
+  TransactionRecord,
+} from './types';
+
+export function getAnimationTier(amount: number): AnimationTier {
+  if (amount < 100_000) return 'SMALL';
+  if (amount < 1_000_000) return 'MEDIUM';
+  return 'LARGE';
+}
+
+export function mapTransactionToOfficeJob(tx: TransactionRecord): OfficeJobEvent {
+  const tier = getAnimationTier(tx.amount);
+
+  let carryVisual: CarryVisual = 'DIGITAL_DOC';
+  if (tx.type === 'TRANSFER') {
+    const involvesCash = tx.accountType === 'CASH' || tx.toAccountType === 'CASH';
+    if (involvesCash) {
+      carryVisual = tier === 'LARGE' ? 'SUITCASE_CASH' : 'CASH_STACK';
+    }
+  } else if (tx.accountType === 'CASH') {
+    carryVisual = tier === 'LARGE' ? 'SUITCASE_CASH' : 'CASH_STACK';
+  }
+
+  let route: RoomId[];
+  if (tx.type === 'INCOME') {
+    const destRoom: RoomId = tx.accountType === 'CASH' ? 'VAULT' : 'TREASURY';
+    route =
+      tier === 'SMALL'
+        ? ['RECEPTION', destRoom]
+        : ['RECEPTION', 'ACCOUNTING', destRoom];
+  } else if (tx.type === 'EXPENSE') {
+    const srcRoom: RoomId = tx.accountType === 'CASH' ? 'VAULT' : 'TREASURY';
+    route =
+      tier === 'SMALL'
+        ? [srcRoom, 'EXIT']
+        : [srcRoom, 'ACCOUNTING', 'RECEPTION', 'EXIT'];
+  } else {
+    const srcRoom: RoomId = tx.accountType === 'CASH' ? 'VAULT' : 'TREASURY';
+    const dstRoom: RoomId = tx.toAccountType === 'CASH' ? 'VAULT' : 'TREASURY';
+    route = srcRoom === dstRoom ? ['ACCOUNTING', 'TREASURY'] : [srcRoom, dstRoom];
+  }
+
+  let floatingText: OfficeJobEvent['floatingText'];
+  if (tx.type === 'INCOME') {
+    floatingText = { text: formatVnd(tx.amount, { showPlus: true }), tone: 'INCOME' };
+  } else if (tx.type === 'EXPENSE') {
+    floatingText = { text: formatVnd(-tx.amount), tone: 'EXPENSE' };
+  } else {
+    floatingText = { text: `Chuyển nội bộ ${formatVnd(tx.amount)}`, tone: 'TRANSFER' };
+  }
+
+  return {
+    jobId: `job_${crypto.randomUUID()}`,
+    transactionId: tx.id,
+    txType: tx.type,
+    amount: tx.amount,
+    tier,
+    carryVisual,
+    route,
+    floatingText,
+    createdAt: Date.now(),
+  };
+}

@@ -1,0 +1,115 @@
+import type { ISqliteDriver } from './types';
+
+export const LATEST_SCHEMA_VERSION = 1;
+
+const MIGRATION_V1 = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('CASH', 'BANK', 'EWALLET')),
+  initial_balance INTEGER NOT NULL DEFAULT 0,
+  color TEXT NOT NULL,
+  icon TEXT NOT NULL,
+  is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('INCOME', 'EXPENSE')),
+  icon TEXT NOT NULL,
+  color TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL CHECK (type IN ('INCOME', 'EXPENSE', 'TRANSFER')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  category_id TEXT NULL REFERENCES categories(id),
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  to_account_id TEXT NULL REFERENCES accounts(id),
+  tx_date TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  search_text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(tx_date);
+CREATE INDEX IF NOT EXISTS idx_tx_account ON transactions(account_id);
+CREATE INDEX IF NOT EXISTS idx_tx_to_account ON transactions(to_account_id);
+CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category_id);
+CREATE INDEX IF NOT EXISTS idx_tx_type ON transactions(type);
+
+CREATE TABLE IF NOT EXISTS budgets (
+  id TEXT PRIMARY KEY,
+  category_id TEXT NOT NULL REFERENCES categories(id),
+  month_key TEXT NOT NULL,
+  limit_amount INTEGER NOT NULL CHECK (limit_amount > 0),
+  UNIQUE(category_id, month_key)
+);
+
+CREATE TABLE IF NOT EXISTS company_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 5),
+  xp INTEGER NOT NULL DEFAULT 0,
+  coins INTEGER NOT NULL DEFAULT 100,
+  streak_days INTEGER NOT NULL DEFAULT 0,
+  last_reward_date TEXT NULL,
+  daily_tx_reward_count INTEGER NOT NULL DEFAULT 0,
+  last_report_reward_month TEXT NULL
+);
+
+CREATE TABLE IF NOT EXISTS unlocked_items (
+  item_id TEXT PRIMARY KEY,
+  unlocked_at TEXT NOT NULL,
+  equipped INTEGER NOT NULL DEFAULT 1 CHECK (equipped IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS quests_progress (
+  quest_key TEXT PRIMARY KEY,
+  period_key TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  target INTEGER NOT NULL,
+  claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+export async function runMigrations(driver: ISqliteDriver): Promise<void> {
+  await driver.exec('PRAGMA foreign_keys = ON;');
+  await driver.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const rows = await driver.query<{ version: number }>(
+    'SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1'
+  );
+  const currentVersion = rows.length > 0 ? Number(rows[0].version) : 0;
+
+  if (currentVersion < 1) {
+    await driver.transaction(async () => {
+      await driver.exec(MIGRATION_V1);
+      await driver.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [1, new Date().toISOString()]
+      );
+    });
+  }
+}

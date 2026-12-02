@@ -1,0 +1,358 @@
+import type { ISqliteDriver, SqlParam } from '../db/types';
+import type { CompanyProgressionService } from './companyProgressionService';
+import { getTodayIsoDate, isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
+import type { SimulationBus } from './simulationBus';
+import { mapTransactionToOfficeJob } from './simulationMapper';
+import type {
+  AccountType,
+  Category,
+  CategoryType,
+  DailyTransactionGroup,
+  TransactionRecord,
+  TransactionType,
+} from './types';
+
+export interface TransactionInput {
+  type: TransactionType;
+  amount: number;
+  categoryId?: string | null;
+  accountId: string;
+  toAccountId?: string | null;
+  txDate: string;
+  note?: string;
+}
+
+export interface TransactionFilter {
+  monthKey?: string;
+  accountId?: string;
+  searchQuery?: string;
+}
+
+interface CategoryRow {
+  id: string;
+  name: string;
+  type: CategoryType;
+  icon: string;
+  color: string;
+  is_default: number;
+  sort_order: number;
+}
+
+interface TransactionJoinRow {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  category_id: string | null;
+  category_name: string | null;
+  category_icon: string | null;
+  category_color: string | null;
+  account_id: string;
+  account_name: string;
+  account_type: AccountType;
+  to_account_id: string | null;
+  to_account_name: string | null;
+  to_account_type: AccountType | null;
+  tx_date: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const TX_SELECT_SQL = `
+  SELECT
+    t.id, t.type, t.amount,
+    t.category_id, c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
+    t.account_id, a.name AS account_name, a.type AS account_type,
+    t.to_account_id, ta.name AS to_account_name, ta.type AS to_account_type,
+    t.tx_date, t.note, t.created_at, t.updated_at
+  FROM transactions t
+  JOIN accounts a ON a.id = t.account_id
+  LEFT JOIN accounts ta ON ta.id = t.to_account_id
+  LEFT JOIN categories c ON c.id = t.category_id
+`;
+
+function mapTxRow(row: TransactionJoinRow): TransactionRecord {
+  return {
+    id: row.id,
+    type: row.type,
+    amount: Number(row.amount),
+    categoryId: row.category_id,
+    categoryName: row.category_name,
+    categoryIcon: row.category_icon,
+    categoryColor: row.category_color,
+    accountId: row.account_id,
+    accountName: row.account_name,
+    accountType: row.account_type,
+    toAccountId: row.to_account_id,
+    toAccountName: row.to_account_name,
+    toAccountType: row.to_account_type,
+    txDate: row.tx_date,
+    note: row.note,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export class LedgerService {
+  constructor(
+    private driver: ISqliteDriver,
+    private progression: CompanyProgressionService,
+    private bus?: SimulationBus
+  ) {}
+
+  async listCategories(type?: CategoryType): Promise<Category[]> {
+    const sql = type
+      ? 'SELECT id, name, type, icon, color, is_default, sort_order FROM categories WHERE type = ? ORDER BY sort_order ASC'
+      : 'SELECT id, name, type, icon, color, is_default, sort_order FROM categories ORDER BY type ASC, sort_order ASC';
+    const rows = await this.driver.query<CategoryRow>(sql, type ? [type] : []);
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      type: r.type,
+      icon: r.icon,
+      color: r.color,
+      isDefault: Number(r.is_default) === 1,
+      sortOrder: Number(r.sort_order),
+    }));
+  }
+
+  private async validateAndNormalize(input: TransactionInput): Promise<{
+    type: TransactionType;
+    amount: number;
+    categoryId: string | null;
+    accountId: string;
+    toAccountId: string | null;
+    txDate: string;
+    note: string;
+    searchText: string;
+  }> {
+    if (
+      !Number.isSafeInteger(input.amount) ||
+      input.amount < 1 ||
+      input.amount > 999_999_999_999
+    ) {
+      throw new Error('Số tiền phải là số nguyên VNĐ từ 1 đến 999.999.999.999');
+    }
+
+    if (!isValidIsoDate(input.txDate)) {
+      throw new Error('Ngày giao dịch không hợp lệ');
+    }
+
+    const srcAccRows = await this.driver.query<{ id: string; name: string }>(
+      'SELECT id, name FROM accounts WHERE id = ?',
+      [input.accountId]
+    );
+    if (srcAccRows.length === 0) {
+      throw new Error('Tài khoản nguồn không tồn tại');
+    }
+    const srcAccountName = srcAccRows[0].name;
+
+    let toAccountId: string | null = null;
+    let toAccountName = '';
+    let categoryId: string | null = null;
+    let categoryName = 'chuyen khoan noi bo';
+
+    if (input.type === 'TRANSFER') {
+      if (!input.toAccountId) {
+        throw new Error('Chuyển khoản nội bộ phải chọn tài khoản đích');
+      }
+      if (input.toAccountId === input.accountId) {
+        throw new Error('Tài khoản nguồn và tài khoản đích không được trùng nhau');
+      }
+      const dstRows = await this.driver.query<{ id: string; name: string }>(
+        'SELECT id, name FROM accounts WHERE id = ?',
+        [input.toAccountId]
+      );
+      if (dstRows.length === 0) {
+        throw new Error('Tài khoản đích không tồn tại');
+      }
+      toAccountId = input.toAccountId;
+      toAccountName = dstRows[0].name;
+      categoryId = null;
+    } else {
+      if (!input.categoryId) {
+        throw new Error('Giao dịch thu/chi phải có danh mục');
+      }
+      const catRows = await this.driver.query<{ id: string; name: string; type: CategoryType }>(
+        'SELECT id, name, type FROM categories WHERE id = ?',
+        [input.categoryId]
+      );
+      if (catRows.length === 0) {
+        throw new Error('Danh mục không tồn tại');
+      }
+      if (catRows[0].type !== input.type) {
+        throw new Error('Danh mục không khớp loại giao dịch');
+      }
+      categoryId = catRows[0].id;
+      categoryName = catRows[0].name;
+      toAccountId = null;
+    }
+
+    const note = (input.note ?? '').trim();
+    const searchText = removeVietnameseTones(
+      [categoryName, srcAccountName, toAccountName, note, String(input.amount)].join(' ')
+    );
+
+    return {
+      type: input.type,
+      amount: input.amount,
+      categoryId,
+      accountId: input.accountId,
+      toAccountId,
+      txDate: input.txDate,
+      note,
+      searchText,
+    };
+  }
+
+  async getTransactionById(id: string): Promise<TransactionRecord | null> {
+    const rows = await this.driver.query<TransactionJoinRow>(
+      `${TX_SELECT_SQL} WHERE t.id = ?`,
+      [id]
+    );
+    return rows.length > 0 ? mapTxRow(rows[0]) : null;
+  }
+
+  async createTransaction(input: TransactionInput): Promise<TransactionRecord> {
+    const clean = await this.validateAndNormalize(input);
+    const id = `tx_${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+
+    await this.driver.transaction(async () => {
+      await this.driver.run(
+        `INSERT INTO transactions
+         (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          clean.type,
+          clean.amount,
+          clean.categoryId,
+          clean.accountId,
+          clean.toAccountId,
+          clean.txDate,
+          clean.note,
+          clean.searchText,
+          now,
+          now,
+        ]
+      );
+
+      await this.driver.run(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+        ['last_account_id', clean.accountId]
+      );
+      if (clean.type === 'EXPENSE' && clean.categoryId) {
+        await this.driver.run(
+          'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+          ['last_expense_category_id', clean.categoryId]
+        );
+      } else if (clean.type === 'INCOME' && clean.categoryId) {
+        await this.driver.run(
+          'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+          ['last_income_category_id', clean.categoryId]
+        );
+      }
+    });
+
+    await this.progression.rewardTransactionRecorded(getTodayIsoDate());
+
+    const created = await this.getTransactionById(id);
+    if (!created) throw new Error('Không thể đọc lại giao dịch vừa tạo');
+
+    this.bus?.emit(mapTransactionToOfficeJob(created));
+    return created;
+  }
+
+  async updateTransaction(id: string, input: TransactionInput): Promise<TransactionRecord> {
+    const existing = await this.getTransactionById(id);
+    if (!existing) {
+      throw new Error('Không tìm thấy giao dịch để chỉnh sửa');
+    }
+
+    const clean = await this.validateAndNormalize(input);
+    const now = new Date().toISOString();
+
+    await this.driver.run(
+      `UPDATE transactions
+       SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, tx_date = ?, note = ?, search_text = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        clean.type,
+        clean.amount,
+        clean.categoryId,
+        clean.accountId,
+        clean.toAccountId,
+        clean.txDate,
+        clean.note,
+        clean.searchText,
+        now,
+        id,
+      ]
+    );
+
+    const updated = await this.getTransactionById(id);
+    if (!updated) throw new Error('Không thể đọc lại giao dịch sau khi sửa');
+    return updated;
+  }
+
+  async deleteTransaction(id: string): Promise<void> {
+    const res = await this.driver.run('DELETE FROM transactions WHERE id = ?', [id]);
+    if (res.changes === 0) {
+      throw new Error('Không tìm thấy giao dịch để xóa');
+    }
+  }
+
+  async queryTransactions(filter: TransactionFilter = {}): Promise<DailyTransactionGroup[]> {
+    const clauses: string[] = [];
+    const params: SqlParam[] = [];
+
+    if (filter.monthKey) {
+      if (!isValidMonthKey(filter.monthKey)) {
+        throw new Error(`Tháng lọc không hợp lệ: ${filter.monthKey}`);
+      }
+      clauses.push('substr(t.tx_date, 1, 7) = ?');
+      params.push(filter.monthKey);
+    }
+
+    if (filter.accountId) {
+      clauses.push('(t.account_id = ? OR t.to_account_id = ?)');
+      params.push(filter.accountId, filter.accountId);
+    }
+
+    if (filter.searchQuery && filter.searchQuery.trim().length > 0) {
+      const normalized = removeVietnameseTones(filter.searchQuery);
+      clauses.push('t.search_text LIKE ?');
+      params.push(`%${normalized}%`);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await this.driver.query<TransactionJoinRow>(
+      `${TX_SELECT_SQL} ${whereSql} ORDER BY t.tx_date DESC, t.created_at DESC, t.rowid DESC`,
+      params
+    );
+
+    const groupMap = new Map<string, DailyTransactionGroup>();
+    for (const row of rows) {
+      const tx = mapTxRow(row);
+      let group = groupMap.get(tx.txDate);
+      if (!group) {
+        group = {
+          date: tx.txDate,
+          dailyIncome: 0,
+          dailyExpense: 0,
+          items: [],
+        };
+        groupMap.set(tx.txDate, group);
+      }
+      if (tx.type === 'INCOME') {
+        group.dailyIncome += tx.amount;
+      } else if (tx.type === 'EXPENSE') {
+        group.dailyExpense += tx.amount;
+      }
+      group.items.push(tx);
+    }
+
+    return Array.from(groupMap.values());
+  }
+}
