@@ -192,6 +192,13 @@ describe('v1.3 Part 5 & Part 6 — Achievements, Seasonal Shop, Staff Career & L
     expect(LIGHTING_PRESETS.NIGHT.lampEmissiveBoost).toBeGreaterThan(
       LIGHTING_PRESETS.DAY.lampEmissiveBoost
     );
+    expect(LIGHTING_PRESETS.NIGHT.ambientIntensity).toBeGreaterThanOrEqual(0.5);
+    expect(LIGHTING_PRESETS.NIGHT.indoorCeilingIntensity).toBeGreaterThan(0);
+    expect(LIGHTING_PRESETS.NIGHT.fixturesLit).toBe(true);
+    expect(LIGHTING_PRESETS.NIGHT.screenEmissiveBoost).toBeGreaterThan(
+      LIGHTING_PRESETS.DAY.screenEmissiveBoost
+    );
+    expect(LIGHTING_PRESETS.DAY.fixturesLit).toBe(false);
   });
 
   it('keeps A* paths clear across all 3 tiers when all 16 shop items are equipped and celebrates goals in 3D', () => {

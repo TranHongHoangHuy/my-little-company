@@ -195,6 +195,16 @@ function SceneController({
   });
 
   const lightCfg = LIGHTING_PRESETS[lightingPreset];
+  const { roomZones } = world.layout;
+  const roomCeilingCenters = useMemo(
+    () =>
+      Object.entries(roomZones).map(([id, zone]) => ({
+        id,
+        cx: (zone.minX + zone.maxX) / 2,
+        cz: (zone.minZ + zone.maxZ) / 2,
+      })),
+    [roomZones]
+  );
 
   return (
     <>
@@ -210,6 +220,28 @@ function SceneController({
         intensity={lightCfg.rimIntensity}
         color={lightCfg.rimColor}
       />
+
+      {lightCfg.indoorCeilingIntensity > 0 && (
+        <>
+          {roomCeilingCenters.map((room) => (
+            <pointLight
+              key={`ceil_${room.id}`}
+              position={[room.cx, 2.65, room.cz]}
+              color={lightCfg.indoorCeilingColor}
+              intensity={lightCfg.indoorCeilingIntensity}
+              distance={12}
+              decay={1.35}
+            />
+          ))}
+          <pointLight
+            position={[0, 2.8, 0]}
+            color={lightCfg.indoorCeilingColor}
+            intensity={lightCfg.indoorCorridorIntensity}
+            distance={13}
+            decay={1.35}
+          />
+        </>
+      )}
 
       <IsometricCameraRig targetRef={cameraTargetRef} />
       <OfficeRoomsMesh

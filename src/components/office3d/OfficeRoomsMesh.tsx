@@ -128,11 +128,12 @@ export function OfficeRoomsMesh({
         if (isLit) {
           mat.color.set(hasTurbo ? '#22D3EE' : bar >= 3 ? '#34D399' : '#38BDF8');
           mat.emissive.set(hasTurbo ? '#06B6D4' : bar >= 3 ? '#10B981' : '#0EA5E9');
-          mat.emissiveIntensity = (hasTurbo ? 1.35 : 0.85) + pulse * 1.1;
+          mat.emissiveIntensity =
+            ((hasTurbo ? 1.35 : 0.85) + pulse * 1.1) * lightCfg.screenEmissiveBoost;
         } else {
           mat.color.set('#334155');
           mat.emissive.set('#1E293B');
-          mat.emissiveIntensity = 0.25 + pulse * 0.4;
+          mat.emissiveIntensity = (0.25 + pulse * 0.4) * lightCfg.screenEmissiveBoost;
         }
       }
     }
@@ -220,7 +221,12 @@ export function OfficeRoomsMesh({
       {/* Golden Front Nameplate Accent */}
       <mesh position={[0, -0.32, halfDepth + 0.42]}>
         <boxGeometry args={[3.4, 0.24, 0.05]} />
-        <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.2} roughness={0.35} />
+        <meshStandardMaterial
+          color="#FBBF24"
+          emissive="#D97706"
+          emissiveIntensity={lightCfg.fixturesLit ? 0.55 : 0.2}
+          roughness={0.35}
+        />
       </mesh>
       <mesh position={[0, -0.32, halfDepth + 0.45]}>
         <boxGeometry args={[3.1, 0.15, 0.03]} />
@@ -332,7 +338,11 @@ export function OfficeRoomsMesh({
         </mesh>
         <mesh position={[0, 0, 0.03]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.27, 0.27, 0.04, 18]} />
-          <meshStandardMaterial color="#FFFFFF" emissive="#F8FAFC" emissiveIntensity={0.15} />
+          <meshStandardMaterial
+            color="#FFFFFF"
+            emissive="#F8FAFC"
+            emissiveIntensity={lightCfg.fixturesLit ? 0.55 : 0.15}
+          />
         </mesh>
         <mesh position={[0, 0.07, 0.06]}>
           <boxGeometry args={[0.03, 0.14, 0.02]} />
@@ -344,7 +354,7 @@ export function OfficeRoomsMesh({
         </mesh>
       </group>
 
-      {/* Financial Growth Whiteboard on Accounting North Wall */}
+      {/* Financial Growth Whiteboard on Accounting North Wall + Top Light Bar */}
       <group position={[-3.55, 1.25, -halfDepth + 0.04]}>
         <mesh>
           <boxGeometry args={[1.65, 0.85, 0.06]} />
@@ -352,7 +362,19 @@ export function OfficeRoomsMesh({
         </mesh>
         <mesh position={[0, 0, 0.025]}>
           <boxGeometry args={[1.5, 0.72, 0.03]} />
-          <meshStandardMaterial color="#FFFFFF" />
+          <meshStandardMaterial
+            color="#FFFFFF"
+            emissive="#FFFBEB"
+            emissiveIntensity={lightCfg.fixturesLit ? 0.25 : 0}
+          />
+        </mesh>
+        <mesh position={[0, 0.47, 0.03]}>
+          <boxGeometry args={[1.1, 0.05, 0.08]} />
+          <meshStandardMaterial
+            color={lightCfg.fixturesLit ? '#FEF08A' : '#475569'}
+            emissive={lightCfg.fixturesLit ? '#F59E0B' : '#000000'}
+            emissiveIntensity={lightCfg.fixturesLit ? 1.3 : 0}
+          />
         </mesh>
         {[
           [-0.45, -0.14, 0.24, '#60A5FA'],
@@ -366,6 +388,22 @@ export function OfficeRoomsMesh({
           </mesh>
         ))}
       </group>
+
+      {/* Architectural Warm Wall Sconces (North & West Walls) */}
+      <WallSconce position={[-5.45, 1.52, -halfDepth + 0.05]} lit={lightCfg.fixturesLit} />
+      <WallSconce position={[-0.9, 1.52, -halfDepth + 0.05]} lit={lightCfg.fixturesLit} />
+      <WallSconce position={[0.9, 1.52, -halfDepth + 0.05]} lit={lightCfg.fixturesLit} />
+      <WallSconce position={[4.35, 1.84, -halfDepth + 0.05]} lit={lightCfg.fixturesLit} />
+      <WallSconce
+        position={[-halfWidth + 0.05, 1.52, 2.15]}
+        rotationY={Math.PI / 2}
+        lit={lightCfg.fixturesLit}
+      />
+      <WallSconce
+        position={[-halfWidth + 0.05, 1.52, -2.15]}
+        rotationY={Math.PI / 2}
+        lit={lightCfg.fixturesLit}
+      />
 
       {/* Interior Cutaway Walls with Walnut Top Cap & Dark Baseboard */}
       {wallSegments.map((seg) => (
@@ -405,6 +443,14 @@ export function OfficeRoomsMesh({
           <boxGeometry args={[2.3, 0.18, 0.36]} />
           <meshStandardMaterial color="#2563EB" />
         </mesh>
+        <mesh position={[0, 1.25, 0.2]}>
+          <boxGeometry args={[2.0, 0.04, 0.26]} />
+          <meshStandardMaterial
+            color={lightCfg.fixturesLit ? '#FEF08A' : '#CBD5E1'}
+            emissive={lightCfg.fixturesLit ? '#FBBF24' : '#000000'}
+            emissiveIntensity={lightCfg.fixturesLit ? 1.4 : 0}
+          />
+        </mesh>
       </group>
 
       {/* ================= 1. RECEPTION (Lễ tân) ================= */}
@@ -417,7 +463,11 @@ export function OfficeRoomsMesh({
           </mesh>
           <mesh position={[0.39, 0.12, 0]}>
             <boxGeometry args={[0.04, 0.06, 2.26]} />
-            <meshStandardMaterial color="#38BDF8" emissive="#0EA5E9" emissiveIntensity={0.65} />
+            <meshStandardMaterial
+              color="#7DD3FC"
+              emissive="#0EA5E9"
+              emissiveIntensity={0.65 * lightCfg.screenEmissiveBoost}
+            />
           </mesh>
           <mesh position={[0, 0.92, 0]}>
             <boxGeometry args={[0.84, 0.09, 2.32]} />
@@ -434,8 +484,18 @@ export function OfficeRoomsMesh({
           </mesh>
           <mesh position={[-0.045, 1.2, -0.35]}>
             <boxGeometry args={[0.02, 0.3, 0.48]} />
-            <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.55} />
+            <meshStandardMaterial
+              color={lightCfg.fixturesLit ? '#7DD3FC' : '#38BDF8'}
+              emissive="#0284C7"
+              emissiveIntensity={0.68 * lightCfg.screenEmissiveBoost}
+            />
           </mesh>
+          {lightCfg.fixturesLit && (
+            <mesh position={[-0.24, 0.97, -0.35]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.26, 14]} />
+              <meshBasicMaterial color="#38BDF8" transparent opacity={0.18} />
+            </mesh>
+          )}
           {/* Gold Service Bell (East visitor side) */}
           <mesh position={[0.22, 0.99, 0.08]}>
             <sphereGeometry args={[0.07, 10, 10]} />
@@ -510,6 +570,8 @@ export function OfficeRoomsMesh({
               binderColor={ws.binderColor}
               dualMonitor={ws.kind === 'DUAL_MONITOR'}
               lampBoost={lightCfg.lampEmissiveBoost}
+              screenBoost={lightCfg.screenEmissiveBoost}
+              fixturesLit={lightCfg.fixturesLit}
               lampRef={(el) => {
                 lampRefs.current[idx] = el;
               }}
@@ -598,7 +660,11 @@ export function OfficeRoomsMesh({
           </mesh>
           <mesh position={[0.2, 0.94, 0.27]}>
             <boxGeometry args={[0.16, 0.08, 0.02]} />
-            <meshStandardMaterial color="#34D399" emissive="#10B981" emissiveIntensity={0.6} />
+            <meshStandardMaterial
+              color="#6EE7B7"
+              emissive="#10B981"
+              emissiveIntensity={0.6 * lightCfg.screenEmissiveBoost}
+            />
           </mesh>
           <mesh position={[-0.08, 0.86, 0.3]}>
             <boxGeometry args={[0.32, 0.02, 0.22]} />
@@ -627,7 +693,11 @@ export function OfficeRoomsMesh({
             </mesh>
             <mesh position={[0, 1.73, 0.25]}>
               <cylinderGeometry args={[0.06, 0.07, 0.08, 10]} />
-              <meshStandardMaterial color="#38BDF8" emissive="#0EA5E9" emissiveIntensity={0.9} />
+              <meshStandardMaterial
+                color="#7DD3FC"
+                emissive="#0EA5E9"
+                emissiveIntensity={0.9 * lightCfg.screenEmissiveBoost}
+              />
             </mesh>
             {[0, 1, 2, 3, 4].map((barIdx) => (
               <mesh
@@ -696,7 +766,11 @@ export function OfficeRoomsMesh({
           </mesh>
           <mesh position={[-0.88, 1.18, 0.36]}>
             <boxGeometry args={[0.02, 0.06, 0.1]} />
-            <meshStandardMaterial color="#34D399" emissive="#10B981" emissiveIntensity={0.8} />
+            <meshStandardMaterial
+              color="#6EE7B7"
+              emissive="#10B981"
+              emissiveIntensity={0.8 * lightCfg.screenEmissiveBoost}
+            />
           </mesh>
         </group>
 
@@ -731,6 +805,14 @@ export function OfficeRoomsMesh({
           <mesh position={[0, 0.67, 0]}>
             <boxGeometry args={[0.8, 0.06, 0.8]} />
             <meshStandardMaterial color="#059669" />
+          </mesh>
+          <mesh position={[0, 0.705, 0]}>
+            <boxGeometry args={[0.62, 0.02, 0.62]} />
+            <meshStandardMaterial
+              color="#6EE7B7"
+              emissive="#10B981"
+              emissiveIntensity={lightCfg.fixturesLit ? 0.85 : 0.25}
+            />
           </mesh>
           {/* Inner 3 Goal Progress Pillars */}
           {[-0.2, 0, 0.2].map((px, gIdx) => (
@@ -947,7 +1029,11 @@ export function OfficeRoomsMesh({
         </mesh>
         <mesh position={[0.14, 1.05, 0.18]}>
           <boxGeometry args={[0.08, 0.06, 0.02]} />
-          <meshStandardMaterial color="#FBBF24" emissive="#F59E0B" emissiveIntensity={0.6} />
+          <meshStandardMaterial
+            color="#FDE047"
+            emissive="#F59E0B"
+            emissiveIntensity={0.6 * lightCfg.screenEmissiveBoost}
+          />
         </mesh>
       </group>
 
@@ -1019,6 +1105,14 @@ export function OfficeRoomsMesh({
             color="#10B981"
             emissive="#059669"
             emissiveIntensity={0.6 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+        <mesh position={[-0.52, 0.84, -0.12]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.26, 14]} />
+          <meshBasicMaterial
+            color="#FDE047"
+            transparent
+            opacity={lightCfg.fixturesLit ? 0.3 : 0.08}
           />
         </mesh>
         {/* Executive High-Back Chair behind Desk */}
@@ -1150,6 +1244,14 @@ export function OfficeRoomsMesh({
               emissiveIntensity={0.75 * lightCfg.lampEmissiveBoost}
             />
           </mesh>
+          <mesh position={[0, 0.015, -0.04]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.26, 14]} />
+            <meshBasicMaterial
+              color="#FDE047"
+              transparent
+              opacity={lightCfg.fixturesLit ? 0.3 : 0.08}
+            />
+          </mesh>
         </group>
       )}
     </group>
@@ -1206,6 +1308,8 @@ function WalnutWorkDesk({
   binderColor,
   dualMonitor = false,
   lampBoost = 1,
+  screenBoost = 1,
+  fixturesLit = false,
   lampRef,
 }: {
   position: [number, number, number];
@@ -1213,6 +1317,8 @@ function WalnutWorkDesk({
   binderColor: string;
   dualMonitor?: boolean;
   lampBoost?: number;
+  screenBoost?: number;
+  fixturesLit?: boolean;
   lampRef?: (el: THREE.Group | null) => void;
 }) {
   return (
@@ -1252,7 +1358,11 @@ function WalnutWorkDesk({
           </mesh>
           <mesh position={[-0.28, 0.94, -0.155]} rotation={[-0.1, 0.18, 0]}>
             <boxGeometry args={[0.38, 0.24, 0.02]} />
-            <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.65} />
+            <meshStandardMaterial
+              color={fixturesLit ? '#7DD3FC' : '#38BDF8'}
+              emissive="#0EA5E9"
+              emissiveIntensity={0.65 * screenBoost}
+            />
           </mesh>
           <mesh position={[0.16, 0.94, -0.18]} rotation={[-0.1, -0.18, 0]}>
             <boxGeometry args={[0.44, 0.3, 0.04]} />
@@ -1260,15 +1370,29 @@ function WalnutWorkDesk({
           </mesh>
           <mesh position={[0.16, 0.94, -0.155]} rotation={[-0.1, -0.18, 0]}>
             <boxGeometry args={[0.38, 0.24, 0.02]} />
-            <meshStandardMaterial color="#34D399" emissive="#059669" emissiveIntensity={0.65} />
+            <meshStandardMaterial
+              color={fixturesLit ? '#6EE7B7' : '#34D399'}
+              emissive="#10B981"
+              emissiveIntensity={0.65 * screenBoost}
+            />
           </mesh>
+          {fixturesLit && (
+            <mesh position={[-0.06, 0.766, 0.04]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.38, 16]} />
+              <meshBasicMaterial color="#38BDF8" transparent opacity={0.2} />
+            </mesh>
+          )}
         </>
       ) : (
         <>
           {/* Laptop centered in front of the seat (x = -0.08, screen facing +Z) */}
           <mesh position={[-0.08, 0.78, -0.02]}>
             <boxGeometry args={[0.44, 0.03, 0.28]} />
-            <meshStandardMaterial color="#334155" />
+            <meshStandardMaterial
+              color="#334155"
+              emissive={fixturesLit ? '#1E3A8A' : '#000000'}
+              emissiveIntensity={fixturesLit ? 0.35 : 0}
+            />
           </mesh>
           <mesh position={[-0.08, 0.92, -0.16]} rotation={[-0.22, 0, 0]}>
             <boxGeometry args={[0.44, 0.28, 0.03]} />
@@ -1276,8 +1400,18 @@ function WalnutWorkDesk({
           </mesh>
           <mesh position={[-0.08, 0.92, -0.14]} rotation={[-0.22, 0, 0]}>
             <boxGeometry args={[0.38, 0.22, 0.02]} />
-            <meshStandardMaterial color="#60A5FA" emissive="#2563EB" emissiveIntensity={0.55} />
+            <meshStandardMaterial
+              color={fixturesLit ? '#93C5FD' : '#60A5FA'}
+              emissive="#3B82F6"
+              emissiveIntensity={0.65 * screenBoost}
+            />
           </mesh>
+          {fixturesLit && (
+            <mesh position={[-0.08, 0.766, 0.08]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.3, 14]} />
+              <meshBasicMaterial color="#60A5FA" transparent opacity={0.18} />
+            </mesh>
+          )}
         </>
       )}
 
@@ -1311,7 +1445,44 @@ function WalnutWorkDesk({
             emissiveIntensity={0.75 * lampBoost}
           />
         </mesh>
+        <mesh position={[0, 0.015, -0.04]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.26, 14]} />
+          <meshBasicMaterial color="#FDE047" transparent opacity={fixturesLit ? 0.3 : 0.08} />
+        </mesh>
       </group>
+    </group>
+  );
+}
+
+function WallSconce({
+  position,
+  rotationY = 0,
+  lit,
+}: {
+  position: [number, number, number];
+  rotationY?: number;
+  lit: boolean;
+}) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0, 0]}>
+        <boxGeometry args={[0.16, 0.08, 0.06]} />
+        <meshStandardMaterial color="#B45309" roughness={0.45} />
+      </mesh>
+      <mesh position={[0, 0.06, 0.05]}>
+        <cylinderGeometry args={[0.09, 0.12, 0.12, 10]} />
+        <meshStandardMaterial
+          color={lit ? '#FEF08A' : '#FFFBEB'}
+          emissive={lit ? '#F59E0B' : '#000000'}
+          emissiveIntensity={lit ? 1.65 : 0}
+        />
+      </mesh>
+      {lit && (
+        <mesh position={[0, 0.04, 0.02]}>
+          <circleGeometry args={[0.36, 14]} />
+          <meshBasicMaterial color="#FDE68A" transparent opacity={0.3} />
+        </mesh>
+      )}
     </group>
   );
 }
