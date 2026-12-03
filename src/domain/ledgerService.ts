@@ -3,6 +3,7 @@ import type { CompanyProgressionService } from './companyProgressionService';
 import { getTodayIsoDate, isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 import type { SimulationBus } from './simulationBus';
 import { mapTransactionToOfficeJob } from './simulationMapper';
+import type { StaffStatsService } from './staffStatsService';
 import type {
   AccountType,
   Category,
@@ -36,6 +37,7 @@ interface CategoryRow {
   color: string;
   is_default: number;
   sort_order: number;
+  is_archived?: number;
 }
 
 interface TransactionJoinRow {
@@ -97,14 +99,26 @@ export class LedgerService {
   constructor(
     private driver: ISqliteDriver,
     private progression: CompanyProgressionService,
-    private bus?: SimulationBus
+    private bus?: SimulationBus,
+    private staffStats?: StaffStatsService
   ) {}
 
-  async listCategories(type?: CategoryType): Promise<Category[]> {
-    const sql = type
-      ? 'SELECT id, name, type, icon, color, is_default, sort_order FROM categories WHERE type = ? ORDER BY sort_order ASC'
-      : 'SELECT id, name, type, icon, color, is_default, sort_order FROM categories ORDER BY type ASC, sort_order ASC';
-    const rows = await this.driver.query<CategoryRow>(sql, type ? [type] : []);
+  async listCategories(type?: CategoryType, includeArchived = false): Promise<Category[]> {
+    const clauses: string[] = [];
+    const params: SqlParam[] = [];
+    if (type) {
+      clauses.push('type = ?');
+      params.push(type);
+    }
+    if (!includeArchived) {
+      clauses.push('is_archived = 0');
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = await this.driver.query<CategoryRow>(
+      `SELECT id, name, type, icon, color, is_default, sort_order, is_archived
+       FROM categories ${whereSql} ORDER BY type ASC, sort_order ASC`,
+      params
+    );
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
@@ -113,6 +127,7 @@ export class LedgerService {
       color: r.color,
       isDefault: Number(r.is_default) === 1,
       sortOrder: Number(r.sort_order),
+      isArchived: Number(r.is_archived ?? 0) === 1,
     }));
   }
 
@@ -260,7 +275,11 @@ export class LedgerService {
     const created = await this.getTransactionById(id);
     if (!created) throw new Error('Không thể đọc lại giao dịch vừa tạo');
 
-    this.bus?.emit(mapTransactionToOfficeJob(created));
+    const job = mapTransactionToOfficeJob(created);
+    if (this.staffStats) {
+      await this.staffStats.recordForOfficeJob(job);
+    }
+    this.bus?.emit(job);
     return created;
   }
 

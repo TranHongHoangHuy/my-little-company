@@ -4,6 +4,7 @@ import { useAppStore, type AppTab } from '../../store/useAppStore';
 export function BottomNav() {
   const activeTab = useAppStore((s) => s.activeTab);
   const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
+  const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const openQuickAdd = useAppStore((s) => s.openQuickAdd);
 
@@ -44,7 +45,7 @@ export function BottomNav() {
         <NavButton
           label="Cửa hàng"
           active={activeTab === 'SHOP'}
-          badge={claimableQuestCount > 0}
+          badge={claimableQuestCount + claimableAchievementCount > 0}
           icon={<Store className="h-5 w-5" />}
           onClick={() => handleTabClick('SHOP')}
         />

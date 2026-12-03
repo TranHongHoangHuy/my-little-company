@@ -110,10 +110,14 @@ export interface OfficeTierLayout {
     serverRacks: Vec2[];
     vaultSafe: Vec2;
     bullionPedestal: Vec2;
+    goalShowcase: Vec2;
     vaultShelf: Vec2;
     waterCooler: Vec2;
     coffeeMachine: Vec2;
     vendingMachine: Vec2;
+    ceoDesk: Vec2;
+    midAutumnDecor: Vec2;
+    christmasTree: Vec2;
   };
   obstacles: ObstacleRect[];
 }
@@ -369,10 +373,14 @@ export function buildOfficeTierLayout(
   ];
   const vaultSafe = { x: 5.35, z: 2.15 };
   const bullionPedestal = { x: 3.45, z: 2.05 };
+  const goalShowcase = { x: 2.3, z: 1.95 };
   const vaultShelf = { x: 5.55, z: 4.65 };
   const waterCooler = { x: -2.55, z: -0.82 };
   const coffeeMachine = { x: -4.25, z: -0.8 };
   const vendingMachine = { x: 2.75, z: -0.78 };
+  const ceoDesk = { x: halfWidth - 1.35, z: -0.22 };
+  const midAutumnDecor = { x: -halfWidth + 1.25, z: 0.72 };
+  const christmasTree = { x: 3.85, z: 0.74 };
 
   const jobStationSlots: OfficeTierLayout['jobStationSlots'] = {
     RECEPTION_DESK: [
@@ -512,6 +520,13 @@ export function buildOfficeTierLayout(
       maxZ: bullionPedestal.z + 0.4,
     },
     {
+      id: 'goal_showcase',
+      minX: goalShowcase.x - 0.42,
+      maxX: goalShowcase.x + 0.42,
+      minZ: crossHalfDepth,
+      maxZ: goalShowcase.z + 0.42,
+    },
+    {
       id: 'vault_shelf',
       minX: vaultShelf.x - 0.54,
       maxX: vaultShelf.x + 0.54,
@@ -544,6 +559,36 @@ export function buildOfficeTierLayout(
       maxX: vendingMachine.x + 0.34,
       minZ: -crossHalfDepth,
       maxZ: vendingMachine.z + 0.28,
+    });
+  }
+
+  if (equippedItems.has('item_ceo_desk')) {
+    obstacles.push({
+      id: 'ceo_desk',
+      minX: ceoDesk.x - 0.78,
+      maxX: ceoDesk.x + 0.78,
+      minZ: ceoDesk.z - 0.8,
+      maxZ: ceoDesk.z + 0.74,
+    });
+  }
+
+  if (equippedItems.has('item_mid_autumn')) {
+    obstacles.push({
+      id: 'mid_autumn_decor',
+      minX: midAutumnDecor.x - 0.44,
+      maxX: midAutumnDecor.x + 0.44,
+      minZ: midAutumnDecor.z - 0.4,
+      maxZ: crossHalfDepth,
+    });
+  }
+
+  if (equippedItems.has('item_christmas_tree')) {
+    obstacles.push({
+      id: 'christmas_tree',
+      minX: christmasTree.x - 0.4,
+      maxX: christmasTree.x + 0.4,
+      minZ: christmasTree.z - 0.4,
+      maxZ: crossHalfDepth,
     });
   }
 
@@ -608,10 +653,14 @@ export function buildOfficeTierLayout(
       serverRacks,
       vaultSafe,
       bullionPedestal,
+      goalShowcase,
       vaultShelf,
       waterCooler,
       coffeeMachine,
       vendingMachine,
+      ceoDesk,
+      midAutumnDecor,
+      christmasTree,
     },
     obstacles,
   };

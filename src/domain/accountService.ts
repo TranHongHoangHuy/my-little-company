@@ -12,6 +12,7 @@ interface AccountRow {
   sort_order: number;
   created_at: string;
   balance: number;
+  allocated_goal_amount: number;
 }
 
 const DEFAULT_ACCOUNT_VISUALS: Record<AccountType, { color: string; icon: string }> = {
@@ -20,7 +21,23 @@ const DEFAULT_ACCOUNT_VISUALS: Record<AccountType, { color: string; icon: string
   EWALLET: { color: '#7C3AED', icon: 'smartphone' },
 };
 
+const ACCOUNT_SELECT_SQL = `
+  SELECT
+    a.id, a.name, a.type, a.initial_balance, a.color, a.icon, a.is_archived, a.sort_order, a.created_at,
+    (
+      a.initial_balance
+      + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'INCOME'), 0)
+      - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'EXPENSE'), 0)
+      + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.to_account_id = a.id AND t.type = 'TRANSFER'), 0)
+      - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'TRANSFER'), 0)
+    ) AS balance,
+    COALESCE((SELECT SUM(g.current_amount) FROM saving_goals g WHERE g.account_id = a.id AND g.is_archived = 0), 0) AS allocated_goal_amount
+  FROM accounts a
+`;
+
 function mapAccountRow(row: AccountRow): AccountWithBalance {
+  const balance = Number(row.balance);
+  const allocatedGoalAmount = Number(row.allocated_goal_amount ?? 0);
   return {
     id: row.id,
     name: row.name,
@@ -31,7 +48,9 @@ function mapAccountRow(row: AccountRow): AccountWithBalance {
     isArchived: Number(row.is_archived) === 1,
     sortOrder: Number(row.sort_order),
     createdAt: row.created_at,
-    balance: Number(row.balance),
+    balance,
+    allocatedGoalAmount,
+    availableBalance: balance - allocatedGoalAmount,
   };
 }
 
@@ -40,18 +59,9 @@ export class AccountService {
 
   async listAccounts(includeArchived = false): Promise<AccountWithBalance[]> {
     const rows = await this.driver.query<AccountRow>(
-      `SELECT
-        a.id, a.name, a.type, a.initial_balance, a.color, a.icon, a.is_archived, a.sort_order, a.created_at,
-        (
-          a.initial_balance
-          + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'INCOME'), 0)
-          - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'EXPENSE'), 0)
-          + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.to_account_id = a.id AND t.type = 'TRANSFER'), 0)
-          - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'TRANSFER'), 0)
-        ) AS balance
-      FROM accounts a
-      WHERE (? = 1 OR a.is_archived = 0)
-      ORDER BY a.sort_order ASC, a.created_at ASC`,
+      `${ACCOUNT_SELECT_SQL}
+       WHERE (? = 1 OR a.is_archived = 0)
+       ORDER BY a.sort_order ASC, a.created_at ASC`,
       [includeArchived ? 1 : 0]
     );
     return rows.map(mapAccountRow);
@@ -59,17 +69,8 @@ export class AccountService {
 
   async getAccountById(id: string): Promise<AccountWithBalance | null> {
     const rows = await this.driver.query<AccountRow>(
-      `SELECT
-        a.id, a.name, a.type, a.initial_balance, a.color, a.icon, a.is_archived, a.sort_order, a.created_at,
-        (
-          a.initial_balance
-          + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'INCOME'), 0)
-          - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'EXPENSE'), 0)
-          + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.to_account_id = a.id AND t.type = 'TRANSFER'), 0)
-          - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'TRANSFER'), 0)
-        ) AS balance
-      FROM accounts a
-      WHERE a.id = ?`,
+      `${ACCOUNT_SELECT_SQL}
+       WHERE a.id = ?`,
       [id]
     );
     return rows.length > 0 ? mapAccountRow(rows[0]) : null;

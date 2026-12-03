@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Delete, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Delete, Plus, Trash2, X } from 'lucide-react';
 import {
   addDaysIso,
   formatNumberInputDots,
@@ -8,7 +8,11 @@ import {
 } from '../../domain/formatters';
 import type { TransactionType } from '../../domain/types';
 import { useAppStore } from '../../store/useAppStore';
-import { CategoryIcon } from '../common/CategoryIcon';
+import {
+  CategoryIcon,
+  CUSTOM_COLOR_OPTIONS,
+  CUSTOM_ICON_OPTIONS,
+} from '../common/CategoryIcon';
 
 const MAX_VND = 999_999_999_999;
 
@@ -30,6 +34,7 @@ export function QuickAddSheet() {
   const closeQuickAdd = useAppStore((s) => s.closeQuickAdd);
   const saveTransaction = useAppStore((s) => s.saveTransaction);
   const removeTransaction = useAppStore((s) => s.removeTransaction);
+  const createCategory = useAppStore((s) => s.createCategory);
 
   const [txType, setTxType] = useState<TransactionType>('EXPENSE');
   const [amount, setAmount] = useState<number>(0);
@@ -41,6 +46,10 @@ export function QuickAddSheet() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showNewCat, setShowNewCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState<string>(CUSTOM_COLOR_OPTIONS[0]);
+  const [newCatIcon, setNewCatIcon] = useState<string>(CUSTOM_ICON_OPTIONS[8]);
 
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'EXPENSE'),
@@ -56,6 +65,8 @@ export function QuickAddSheet() {
     setErrorMsg(null);
     setConfirmDelete(false);
     setSubmitting(false);
+    setShowNewCat(false);
+    setNewCatName('');
 
     if (editingTx) {
       setTxType(editingTx.type);
@@ -315,6 +326,18 @@ export function QuickAddSheet() {
                       >
                         {formatVnd(acc.balance, { hidden: settings.hideBalance })}
                       </div>
+                      {(acc.allocatedGoalAmount ?? 0) > 0 && (
+                        <div
+                          className={`text-[9px] font-medium ${
+                            selected ? 'text-amber-300' : 'text-amber-600'
+                          }`}
+                        >
+                          Khả dụng:{' '}
+                          {formatVnd(acc.availableBalance ?? acc.balance, {
+                            hidden: settings.hideBalance,
+                          })}
+                        </div>
+                      )}
                     </div>
                   </button>
                 );
@@ -389,7 +412,85 @@ export function QuickAddSheet() {
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => setShowNewCat(!showNewCat)}
+                  className="flex items-center justify-center gap-1 rounded-2xl border border-dashed border-slate-300 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-600 active:scale-95"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Danh mục</span>
+                </button>
               </div>
+
+              {showNewCat && (
+                <div className="mt-2 space-y-2 rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      placeholder="Tên danh mục mới..."
+                      maxLength={40}
+                      className="flex-1 rounded-xl bg-white px-2.5 py-1.5 text-xs text-slate-900 ring-1 ring-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrorMsg(null);
+                        try {
+                          const catType = txType === 'INCOME' ? 'INCOME' : 'EXPENSE';
+                          const created = await createCategory({
+                            name: newCatName,
+                            type: catType,
+                            color: newCatColor,
+                            icon: newCatIcon,
+                          });
+                          setCategoryId(created.id);
+                          setNewCatName('');
+                          setShowNewCat(false);
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error ? err.message : 'Không thể tạo danh mục mới'
+                          );
+                        }
+                      }}
+                      className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      Tạo
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {CUSTOM_COLOR_OPTIONS.slice(0, 6).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewCatColor(c)}
+                        aria-label={`Màu ${c}`}
+                        className={`h-5 w-5 rounded-full ${
+                          newCatColor === c ? 'ring-2 ring-slate-900 ring-offset-1' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                    <span className="mx-0.5 text-slate-300">|</span>
+                    {CUSTOM_ICON_OPTIONS.slice(0, 6).map((ic) => (
+                      <button
+                        key={ic}
+                        type="button"
+                        onClick={() => setNewCatIcon(ic)}
+                        aria-label={`Icon ${ic}`}
+                        className={`flex h-6 w-6 items-center justify-center rounded-lg ring-1 ${
+                          newCatIcon === ic
+                            ? 'bg-slate-900 text-white ring-slate-900'
+                            : 'bg-white text-slate-600 ring-slate-200'
+                        }`}
+                      >
+                        <CategoryIcon name={ic} className="h-3 w-3" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

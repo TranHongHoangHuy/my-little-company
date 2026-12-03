@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, Award, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import {
   formatNumberInputDots,
   formatVnd,
@@ -9,12 +9,18 @@ import {
 import type { Category } from '../../domain/types';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { SavingGoalsSection } from '../goals/SavingGoalsSection';
+import { CeoReportCardModal } from './CeoReportCardModal';
 import { DonutChart } from './DonutChart';
+import { SixMonthTrendChart } from './SixMonthTrendChart';
 
 export function ReportsScreen() {
   const selectedMonthKey = useAppStore((s) => s.selectedMonthKey);
   const setSelectedMonth = useAppStore((s) => s.setSelectedMonth);
   const report = useAppStore((s) => s.selectedMonthReport);
+  const sixMonthTrend = useAppStore((s) => s.sixMonthTrend);
+  const ceoReportCard = useAppStore((s) => s.ceoReportCard);
+  const companyState = useAppStore((s) => s.companyState);
   const budgets = useAppStore((s) => s.budgets);
   const categories = useAppStore((s) => s.categories);
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
@@ -24,6 +30,7 @@ export function ReportsScreen() {
 
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [limitText, setLimitText] = useState('');
+  const [ceoModalOpen, setCeoModalOpen] = useState(false);
 
   const [year, month] = selectedMonthKey.split('-');
   const expenseCategories = categories.filter((c) => c.type === 'EXPENSE');
@@ -118,6 +125,45 @@ export function ReportsScreen() {
             </p>
           </div>
         </div>
+
+        {/* CEO Summary Card Banner */}
+        {ceoReportCard && (
+          <div className="flex items-center justify-between gap-2.5 rounded-3xl bg-gradient-to-r from-amber-50 via-white to-blue-50 p-3 shadow-sm ring-1 ring-amber-200/80">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-sm">
+                <span className="text-[8px] font-bold leading-none">HẠNG</span>
+                <span className="text-lg font-extrabold leading-tight">{ceoReportCard.grade}</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 text-xs font-bold text-slate-900">
+                  <Award className="h-3.5 w-3.5 text-amber-500" />
+                  <span>Tổng kết CEO ({ceoReportCard.score}/100)</span>
+                </div>
+                <p className="truncate text-[11px] font-medium text-slate-600">
+                  {ceoReportCard.headline}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCeoModalOpen(true)}
+              className="shrink-0 rounded-2xl bg-slate-900 px-3 py-2 text-[11px] font-bold text-white shadow-sm active:scale-95"
+            >
+              Mở Thiệp CEO
+            </button>
+          </div>
+        )}
+
+        {/* 6-Month Cashflow Trend Chart */}
+        <SixMonthTrendChart
+          points={sixMonthTrend}
+          selectedMonthKey={selectedMonthKey}
+          hideBalance={hideBalance}
+          onSelectMonth={(mk) => void setSelectedMonth(mk)}
+        />
+
+        {/* Saving Goals Management */}
+        <SavingGoalsSection />
 
         {/* Donut Chart + Month Comparison */}
         <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
@@ -303,6 +349,15 @@ export function ReportsScreen() {
             </div>
           </div>
         </div>
+      )}
+
+      {ceoModalOpen && ceoReportCard && (
+        <CeoReportCardModal
+          card={ceoReportCard}
+          companyTitle={companyState?.levelTitle ?? 'Small Office'}
+          hideBalance={hideBalance}
+          onClose={() => setCeoModalOpen(false)}
+        />
       )}
     </section>
   );

@@ -16,6 +16,8 @@ export interface Account {
 
 export interface AccountWithBalance extends Account {
   balance: number;
+  allocatedGoalAmount?: number;
+  availableBalance?: number;
 }
 
 export interface TotalSummary {
@@ -32,6 +34,7 @@ export interface Category {
   color: string;
   isDefault: boolean;
   sortOrder: number;
+  isArchived?: boolean;
 }
 
 export interface TransactionRecord {
@@ -183,4 +186,110 @@ export interface QuestItemView {
   completed: boolean;
   claimed: boolean;
   claimable: boolean;
+}
+
+export interface SavingGoalView {
+  id: string;
+  name: string;
+  targetAmount: number;
+  currentAmount: number;
+  progressPct: number;
+  remainingAmount: number;
+  icon: string;
+  color: string;
+  accountId: string;
+  accountName: string;
+  completed: boolean;
+  completedAt: string | null;
+  rewardClaimed: boolean;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RecurringFrequency = 'WEEKLY' | 'MONTHLY';
+
+export interface RecurringTemplateView {
+  id: string;
+  title: string;
+  type: 'INCOME' | 'EXPENSE';
+  amount: number;
+  categoryId: string;
+  categoryName: string;
+  categoryIcon: string;
+  categoryColor: string;
+  accountId: string;
+  accountName: string;
+  frequency: RecurringFrequency;
+  dayOfMonth: number | null;
+  dayOfWeek: number | null;
+  autoApply: boolean;
+  isActive: boolean;
+  nextDueDate: string;
+  lastAppliedDate: string | null;
+  note: string;
+  createdAt: string;
+}
+
+export interface MonthlyTrendPoint {
+  monthKey: string;
+  label: string;
+  totalIncome: number;
+  totalExpense: number;
+  netSavings: number;
+  savingsRatePct: number;
+}
+
+export type CeoGrade = 'S' | 'A' | 'B' | 'C';
+
+export interface CeoReportCard {
+  monthKey: string;
+  grade: CeoGrade;
+  score: number;
+  headline: string;
+  totalIncome: number;
+  totalExpense: number;
+  netSavings: number;
+  savingsRatePct: number;
+  txCount: number;
+  activeDaysCount: number;
+  topExpenseCategory: { name: string; amount: number; percentage: number } | null;
+  budgetsTotal: number;
+  budgetsWithinLimit: number;
+  activeGoalsCount: number;
+  completedGoalsCount: number;
+  totalSavedInGoals: number;
+  highlights: string[];
+}
+
+export type StaffAccessory = 'none' | 'headset' | 'hairclip' | 'sunglasses' | 'bowtie' | 'crown';
+
+export type LightingMode = 'AUTO' | 'DAY' | 'SUNSET' | 'NIGHT';
+
+export interface AchievementView {
+  id: string;
+  title: string;
+  description: string;
+  badgeIcon: string;
+  progress: number;
+  target: number;
+  rewardXp: number;
+  rewardCoins: number;
+  unlocked: boolean;
+  unlockedAt: string | null;
+  claimed: boolean;
+  claimable: boolean;
+}
+
+export interface StaffStatView {
+  staffId: string;
+  name: string;
+  department: 'RECEPTION' | 'ACCOUNTING' | 'TREASURY' | 'VAULT';
+  roleTitle: string;
+  quote: string;
+  handledCount: number;
+  handledVolume: number;
+  defaultAccessory: StaffAccessory;
+  customAccessory: StaffAccessory | null;
+  effectiveAccessory: StaffAccessory;
 }

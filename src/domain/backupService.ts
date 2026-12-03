@@ -2,7 +2,7 @@ import type { ISqliteDriver } from '../db/types';
 import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 
 export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 2;
 
 interface BackupPayload {
   format: string;
@@ -27,6 +27,7 @@ interface BackupPayload {
     color: string;
     is_default: number;
     sort_order: number;
+    is_archived?: number;
   }>;
   transactions: Array<{
     id: string;
@@ -68,6 +69,48 @@ interface BackupPayload {
     target: number;
     claimed: number;
   }>;
+  savingGoals?: Array<{
+    id: string;
+    name: string;
+    target_amount: number;
+    current_amount: number;
+    icon: string;
+    color: string;
+    account_id: string;
+    completed_at: string | null;
+    reward_claimed: number;
+    is_archived: number;
+    created_at: string;
+    updated_at: string;
+  }>;
+  recurringTemplates?: Array<{
+    id: string;
+    title: string;
+    type: string;
+    amount: number;
+    category_id: string;
+    account_id: string;
+    frequency: string;
+    day_of_month: number | null;
+    day_of_week: number | null;
+    auto_apply: number;
+    is_active: number;
+    next_due_date: string;
+    last_applied_date: string | null;
+    note: string;
+    created_at: string;
+  }>;
+  achievementsUnlocked?: Array<{
+    achievement_id: string;
+    unlocked_at: string;
+    claimed: number;
+  }>;
+  staffStats?: Array<{
+    staff_id: string;
+    handled_count: number;
+    handled_volume: number;
+    custom_accessory: string | null;
+  }>;
   appSettings: Array<{ key: string; value: string }>;
 }
 
@@ -96,13 +139,17 @@ export class BackupService {
       companyRows,
       unlockedItems,
       questsProgress,
+      savingGoals,
+      recurringTemplates,
+      achievementsUnlocked,
+      staffStats,
       settingsRows,
     ] = await Promise.all([
       this.driver.query<BackupPayload['accounts'][number]>(
         'SELECT id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at FROM accounts ORDER BY sort_order ASC'
       ),
       this.driver.query<BackupPayload['categories'][number]>(
-        'SELECT id, name, type, icon, color, is_default, sort_order FROM categories ORDER BY type ASC, sort_order ASC'
+        'SELECT id, name, type, icon, color, is_default, sort_order, is_archived FROM categories ORDER BY type ASC, sort_order ASC'
       ),
       this.driver.query<BackupPayload['transactions'][number]>(
         'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
@@ -118,6 +165,18 @@ export class BackupService {
       ),
       this.driver.query<BackupPayload['questsProgress'][number]>(
         'SELECT quest_key, period_key, progress, target, claimed FROM quests_progress'
+      ),
+      this.driver.query<NonNullable<BackupPayload['savingGoals']>[number]>(
+        'SELECT id, name, target_amount, current_amount, icon, color, account_id, completed_at, reward_claimed, is_archived, created_at, updated_at FROM saving_goals'
+      ),
+      this.driver.query<NonNullable<BackupPayload['recurringTemplates']>[number]>(
+        'SELECT id, title, type, amount, category_id, account_id, frequency, day_of_month, day_of_week, auto_apply, is_active, next_due_date, last_applied_date, note, created_at FROM recurring_templates'
+      ),
+      this.driver.query<NonNullable<BackupPayload['achievementsUnlocked']>[number]>(
+        'SELECT achievement_id, unlocked_at, claimed FROM achievements_unlocked'
+      ),
+      this.driver.query<NonNullable<BackupPayload['staffStats']>[number]>(
+        'SELECT staff_id, handled_count, handled_volume, custom_accessory FROM staff_stats'
       ),
       this.driver.query<{ key: string; value: string }>(
         'SELECT key, value FROM app_settings'
@@ -145,6 +204,10 @@ export class BackupService {
       },
       unlockedItems,
       questsProgress,
+      savingGoals,
+      recurringTemplates,
+      achievementsUnlocked,
+      staffStats,
       appSettings,
     };
 
@@ -163,7 +226,7 @@ export class BackupService {
       throw new Error('Dữ liệu sao lưu không hợp lệ');
     }
     const data = parsed as Partial<BackupPayload>;
-    if (data.format !== BACKUP_FORMAT || data.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+    if (data.format !== BACKUP_FORMAT || (data.schemaVersion !== 1 && data.schemaVersion !== 2)) {
       throw new Error('Tệp sao lưu không phải định dạng hợp lệ của My Little Company');
     }
     if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
@@ -233,6 +296,36 @@ export class BackupService {
       throw new Error('Dữ liệu công ty 3D trong bản sao lưu không hợp lệ');
     }
 
+    for (const g of data.savingGoals ?? []) {
+      if (
+        !g.id ||
+        !g.name ||
+        !accountIds.has(g.account_id) ||
+        !Number.isSafeInteger(g.target_amount) ||
+        g.target_amount <= 0 ||
+        !Number.isSafeInteger(g.current_amount) ||
+        g.current_amount < 0
+      ) {
+        throw new Error('Dữ liệu hũ tiết kiệm trong bản sao lưu không hợp lệ');
+      }
+    }
+
+    for (const r of data.recurringTemplates ?? []) {
+      if (
+        !r.id ||
+        !r.title ||
+        !['INCOME', 'EXPENSE'].includes(r.type) ||
+        !Number.isSafeInteger(r.amount) ||
+        r.amount <= 0 ||
+        !accountIds.has(r.account_id) ||
+        !categoryMap.has(r.category_id) ||
+        !['WEEKLY', 'MONTHLY'].includes(r.frequency) ||
+        !isValidIsoDate(r.next_due_date)
+      ) {
+        throw new Error('Dữ liệu giao dịch định kỳ trong bản sao lưu không hợp lệ');
+      }
+    }
+
     return data as BackupPayload;
   }
 
@@ -244,6 +337,10 @@ export class BackupService {
     await this.driver.transaction(async () => {
       await this.driver.run('DELETE FROM transactions');
       await this.driver.run('DELETE FROM budgets');
+      await this.driver.run('DELETE FROM saving_goals');
+      await this.driver.run('DELETE FROM recurring_templates');
+      await this.driver.run('DELETE FROM achievements_unlocked');
+      await this.driver.run('DELETE FROM staff_stats');
       await this.driver.run('DELETE FROM accounts');
       await this.driver.run('DELETE FROM categories');
       await this.driver.run('DELETE FROM unlocked_items');
@@ -275,8 +372,8 @@ export class BackupService {
       for (const cat of data.categories) {
         catNames.set(cat.id, cat.name);
         await this.driver.run(
-          `INSERT INTO categories (id, name, type, icon, color, is_default, sort_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO categories (id, name, type, icon, color, is_default, sort_order, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             cat.id,
             cat.name,
@@ -285,6 +382,7 @@ export class BackupService {
             cat.color,
             cat.is_default ? 1 : 0,
             cat.sort_order ?? 0,
+            cat.is_archived ? 1 : 0,
           ]
         );
       }
@@ -358,6 +456,67 @@ export class BackupService {
         await this.driver.run(
           'INSERT INTO quests_progress (quest_key, period_key, progress, target, claimed) VALUES (?, ?, ?, ?, ?)',
           [q.quest_key, q.period_key, q.progress, q.target, q.claimed ? 1 : 0]
+        );
+      }
+
+      for (const g of data.savingGoals ?? []) {
+        await this.driver.run(
+          `INSERT INTO saving_goals
+           (id, name, target_amount, current_amount, icon, color, account_id, completed_at, reward_claimed, is_archived, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            g.id,
+            g.name,
+            g.target_amount,
+            g.current_amount,
+            g.icon,
+            g.color,
+            g.account_id,
+            g.completed_at ?? null,
+            g.reward_claimed ? 1 : 0,
+            g.is_archived ? 1 : 0,
+            g.created_at ?? new Date().toISOString(),
+            g.updated_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      for (const r of data.recurringTemplates ?? []) {
+        await this.driver.run(
+          `INSERT INTO recurring_templates
+           (id, title, type, amount, category_id, account_id, frequency, day_of_month, day_of_week, auto_apply, is_active, next_due_date, last_applied_date, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            r.id,
+            r.title,
+            r.type,
+            r.amount,
+            r.category_id,
+            r.account_id,
+            r.frequency,
+            r.day_of_month ?? null,
+            r.day_of_week ?? null,
+            r.auto_apply ? 1 : 0,
+            r.is_active ? 1 : 0,
+            r.next_due_date,
+            r.last_applied_date ?? null,
+            r.note ?? '',
+            r.created_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      for (const a of data.achievementsUnlocked ?? []) {
+        await this.driver.run(
+          'INSERT INTO achievements_unlocked (achievement_id, unlocked_at, claimed) VALUES (?, ?, ?)',
+          [a.achievement_id, a.unlocked_at, a.claimed ? 1 : 0]
+        );
+      }
+
+      for (const st of data.staffStats ?? []) {
+        await this.driver.run(
+          'INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory) VALUES (?, ?, ?, ?)',
+          [st.staff_id, st.handled_count ?? 0, st.handled_volume ?? 0, st.custom_accessory ?? null]
         );
       }
 

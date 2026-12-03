@@ -7,11 +7,16 @@ import {
   computeVaultStackCount,
   type OfficeSimulationWorld,
 } from '../../simulation/officeWorld';
+import {
+  LIGHTING_PRESETS,
+  type EffectiveLightingPreset,
+} from './lightingPresets';
 import { buildOfficeFloorTextures } from './proceduralTextures';
 
 interface OfficeRoomsMeshProps {
   world: OfficeSimulationWorld;
   layout?: OfficeTierLayout;
+  lightingPreset?: EffectiveLightingPreset;
 }
 
 const WALL_HEIGHT = 1.08;
@@ -32,10 +37,15 @@ const CASH_SLOTS: ReadonlyArray<{ x: number; y: number; z: number }> = (() => {
   return slots;
 })();
 
-export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
+export function OfficeRoomsMesh({
+  world,
+  layout,
+  lightingPreset = 'DAY',
+}: OfficeRoomsMeshProps) {
   const activeLayout = layout ?? world.layout;
   const fullWidth = activeLayout.halfWidth * 2;
   const fullDepth = activeLayout.halfDepth * 2;
+  const lightCfg = LIGHTING_PRESETS[lightingPreset];
 
   const vaultShelfRef = useRef<THREE.Group>(null);
   const safeBodyMatRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -46,6 +56,8 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
   const upgradeRefs = useRef<Record<string, THREE.Group | null>>({});
   const lampRefs = useRef<Array<THREE.Group | null>>([]);
   const headrestRefs = useRef<Array<THREE.Group | null>>([]);
+  const goalBarRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const goalCrownRef = useRef<THREE.Group>(null);
 
   const floorTextures = useMemo(() => buildOfficeFloorTextures(), []);
 
@@ -154,6 +166,34 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
     if (safeDoorMatRef.current) {
       safeDoorMatRef.current.color.set(hasGoldSafe ? '#F59E0B' : '#047857');
     }
+
+    // 5. Vault Saving Goals Showcase Pillars + Crown Topper
+    const goalVisuals = world.goalVisuals;
+    let anyGoalCompleted = false;
+    for (let i = 0; i < 3; i++) {
+      const bar = goalBarRefs.current[i];
+      if (!bar) continue;
+      const g = goalVisuals[i];
+      if (!g) {
+        bar.visible = false;
+        continue;
+      }
+      bar.visible = true;
+      const fillH = Math.max(0.08, g.progressRatio * 0.56);
+      bar.scale.set(1, fillH / 0.56, 1);
+      bar.position.y = 0.72 + fillH / 2;
+      const mat = bar.material as THREE.MeshStandardMaterial;
+      mat.color.set(g.completed ? '#FBBF24' : g.color || '#38BDF8');
+      mat.emissive.set(g.completed ? '#F59E0B' : g.color || '#0284C7');
+      mat.emissiveIntensity = (g.completed ? 0.65 : 0.28) * lightCfg.lampEmissiveBoost;
+      if (g.completed) anyGoalCompleted = true;
+    }
+    if (goalCrownRef.current) {
+      goalCrownRef.current.visible = anyGoalCompleted;
+      if (anyGoalCompleted) {
+        goalCrownRef.current.rotation.y += 0.02;
+      }
+    }
   });
 
   const roomTextureMap: Record<string, THREE.CanvasTexture | null> = {
@@ -245,7 +285,11 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
           </mesh>
           <mesh position={[0.02, 0, 0]}>
             <boxGeometry args={[0.06, 0.78, 1.6]} />
-            <meshStandardMaterial color="#BAE6FD" emissive="#38BDF8" emissiveIntensity={0.35} />
+            <meshStandardMaterial
+              color={lightCfg.windowColor}
+              emissive={lightCfg.windowEmissive}
+              emissiveIntensity={lightCfg.windowEmissiveIntensity}
+            />
           </mesh>
           <mesh position={[0.04, 0, 0]}>
             <boxGeometry args={[0.05, 0.78, 0.06]} />
@@ -267,7 +311,11 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
           </mesh>
           <mesh position={[0.02, 0, 0]}>
             <boxGeometry args={[0.06, 0.78, 1.6]} />
-            <meshStandardMaterial color="#BAE6FD" emissive="#38BDF8" emissiveIntensity={0.35} />
+            <meshStandardMaterial
+              color={lightCfg.windowColor}
+              emissive={lightCfg.windowEmissive}
+              emissiveIntensity={lightCfg.windowEmissiveIntensity}
+            />
           </mesh>
           <mesh position={[0.04, 0, 0]}>
             <boxGeometry args={[0.05, 0.78, 0.06]} />
@@ -461,6 +509,7 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
               accent={ws.accentColor}
               binderColor={ws.binderColor}
               dualMonitor={ws.kind === 'DUAL_MONITOR'}
+              lampBoost={lightCfg.lampEmissiveBoost}
               lampRef={(el) => {
                 lampRefs.current[idx] = el;
               }}
@@ -673,6 +722,57 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
           </mesh>
         </group>
 
+        {/* Crystal Saving Goals Treasure Showcase inside Vault */}
+        <group position={[props.goalShowcase.x, 0.05, props.goalShowcase.z]}>
+          <mesh position={[0, 0.32, 0]}>
+            <boxGeometry args={[0.76, 0.64, 0.76]} />
+            <meshStandardMaterial color="#334155" roughness={0.5} />
+          </mesh>
+          <mesh position={[0, 0.67, 0]}>
+            <boxGeometry args={[0.8, 0.06, 0.8]} />
+            <meshStandardMaterial color="#059669" />
+          </mesh>
+          {/* Inner 3 Goal Progress Pillars */}
+          {[-0.2, 0, 0.2].map((px, gIdx) => (
+            <mesh
+              key={`goal_bar_${gIdx}`}
+              ref={(el) => {
+                goalBarRefs.current[gIdx] = el;
+              }}
+              position={[px, 1.0, 0]}
+              visible={false}
+            >
+              <cylinderGeometry args={[0.075, 0.085, 0.56, 10]} />
+              <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.3} />
+            </mesh>
+          ))}
+          {/* Translucent Glass Display Case */}
+          <mesh position={[0, 1.02, 0]}>
+            <boxGeometry args={[0.68, 0.64, 0.68]} />
+            <meshStandardMaterial
+              color="#BAE6FD"
+              transparent
+              opacity={0.24}
+              roughness={0.15}
+            />
+          </mesh>
+          <mesh position={[0, 1.36, 0]}>
+            <boxGeometry args={[0.72, 0.05, 0.72]} />
+            <meshStandardMaterial color="#F59E0B" emissive="#D97706" emissiveIntensity={0.2} />
+          </mesh>
+          {/* Floating Crown on Top When Any Saving Goal Hits 100% */}
+          <group ref={goalCrownRef} position={[0, 1.54, 0]} visible={false}>
+            <mesh>
+              <octahedronGeometry args={[0.14, 0]} />
+              <meshStandardMaterial
+                color="#FDE047"
+                emissive="#F59E0B"
+                emissiveIntensity={0.65 * lightCfg.lampEmissiveBoost}
+              />
+            </mesh>
+          </group>
+        </group>
+
         {/* 3-Tier Silver & Charcoal Vault Cash Shelf */}
         <group position={[props.vaultShelf.x, 0.05, props.vaultShelf.z]} ref={vaultShelfRef}>
           {[0.38, 0.84, 1.3].map((y, idx) => (
@@ -865,8 +965,168 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
         </mesh>
         <mesh position={[0, 0.86, 0.29]}>
           <boxGeometry args={[0.44, 0.84, 0.03]} />
-          <meshStandardMaterial color="#E0F2FE" emissive="#38BDF8" emissiveIntensity={0.45} />
+          <meshStandardMaterial
+            color="#E0F2FE"
+            emissive="#38BDF8"
+            emissiveIntensity={0.45 * lightCfg.lampEmissiveBoost}
+          />
         </mesh>
+      </group>
+
+      {/* 7. CEO Executive Desk Corner (East Alcove) */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_ceo_desk'] = el;
+        }}
+        position={[props.ceoDesk.x, 0.05, props.ceoDesk.z]}
+        visible={false}
+      >
+        {/* Mahogany Desk + Gold Trim */}
+        <mesh position={[0, 0.4, 0]}>
+          <boxGeometry args={[1.46, 0.76, 0.86]} />
+          <meshStandardMaterial color="#5C2D16" roughness={0.5} />
+        </mesh>
+        <mesh position={[0, 0.8, 0]}>
+          <boxGeometry args={[1.54, 0.07, 0.92]} />
+          <meshStandardMaterial color="#78350F" roughness={0.45} />
+        </mesh>
+        <mesh position={[0, 0.74, 0.44]}>
+          <boxGeometry args={[1.48, 0.06, 0.03]} />
+          <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.28} />
+        </mesh>
+        {/* CEO Nameplate */}
+        <mesh position={[0, 0.9, 0.34]}>
+          <boxGeometry args={[0.38, 0.11, 0.08]} />
+          <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.35} />
+        </mesh>
+        {/* Golden Globe */}
+        <mesh position={[0.5, 0.92, -0.14]}>
+          <cylinderGeometry args={[0.08, 0.1, 0.08, 10]} />
+          <meshStandardMaterial color="#1E293B" />
+        </mesh>
+        <mesh position={[0.5, 1.07, -0.14]}>
+          <sphereGeometry args={[0.14, 12, 12]} />
+          <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.25} />
+        </mesh>
+        {/* Emerald Banker Lamp */}
+        <mesh position={[-0.52, 0.92, -0.16]}>
+          <cylinderGeometry args={[0.03, 0.06, 0.22, 8]} />
+          <meshStandardMaterial color="#F59E0B" />
+        </mesh>
+        <mesh position={[-0.52, 1.06, -0.16]}>
+          <boxGeometry args={[0.24, 0.09, 0.12]} />
+          <meshStandardMaterial
+            color="#10B981"
+            emissive="#059669"
+            emissiveIntensity={0.6 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+        {/* Executive High-Back Chair behind Desk */}
+        <mesh position={[0, 0.42, -0.62]}>
+          <boxGeometry args={[0.48, 0.1, 0.48]} />
+          <meshStandardMaterial color="#065F46" />
+        </mesh>
+        <mesh position={[0, 0.8, -0.82]}>
+          <boxGeometry args={[0.46, 0.72, 0.1]} />
+          <meshStandardMaterial color="#065F46" />
+        </mesh>
+      </group>
+
+      {/* 8. Mid-Autumn Star Lantern & Tea Table */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_mid_autumn'] = el;
+        }}
+        position={[props.midAutumnDecor.x, 0.05, props.midAutumnDecor.z]}
+        visible={false}
+      >
+        {/* Low Wooden Tea Table */}
+        <mesh position={[0, 0.26, 0]}>
+          <boxGeometry args={[0.78, 0.5, 0.64]} />
+          <meshStandardMaterial color="#92400E" roughness={0.65} />
+        </mesh>
+        {/* Mooncake Box & Teapot */}
+        <mesh position={[-0.14, 0.55, 0]}>
+          <boxGeometry args={[0.26, 0.08, 0.22]} />
+          <meshStandardMaterial color="#DC2626" />
+        </mesh>
+        <mesh position={[0.16, 0.56, 0.04]}>
+          <cylinderGeometry args={[0.09, 0.11, 0.12, 10]} />
+          <meshStandardMaterial color="#F59E0B" />
+        </mesh>
+        {/* Lantern Bamboo Pole & Glowing Star/Moon Lanterns */}
+        <mesh position={[0.26, 0.9, -0.2]}>
+          <cylinderGeometry args={[0.03, 0.04, 1.35, 8]} />
+          <meshStandardMaterial color="#78350F" />
+        </mesh>
+        <mesh position={[0.04, 1.48, -0.2]}>
+          <octahedronGeometry args={[0.2, 0]} />
+          <meshStandardMaterial
+            color="#FACC15"
+            emissive="#F59E0B"
+            emissiveIntensity={0.75 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+        <mesh position={[-0.22, 1.32, -0.18]}>
+          <sphereGeometry args={[0.13, 10, 10]} />
+          <meshStandardMaterial
+            color="#EF4444"
+            emissive="#DC2626"
+            emissiveIntensity={0.65 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+      </group>
+
+      {/* 9. Glowing Christmas Pine Tree */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_christmas_tree'] = el;
+        }}
+        position={[props.christmasTree.x, 0.05, props.christmasTree.z]}
+        visible={false}
+      >
+        <mesh position={[0, 0.18, 0]}>
+          <cylinderGeometry args={[0.22, 0.16, 0.34, 10]} />
+          <meshStandardMaterial color="#DC2626" />
+        </mesh>
+        <mesh position={[0, 0.62, 0]}>
+          <coneGeometry args={[0.42, 0.62, 10]} />
+          <meshStandardMaterial color="#166534" roughness={0.75} />
+        </mesh>
+        <mesh position={[0, 0.98, 0]}>
+          <coneGeometry args={[0.33, 0.54, 10]} />
+          <meshStandardMaterial color="#15803D" roughness={0.72} />
+        </mesh>
+        <mesh position={[0, 1.3, 0]}>
+          <coneGeometry args={[0.23, 0.42, 10]} />
+          <meshStandardMaterial color="#22C55E" roughness={0.7} />
+        </mesh>
+        {/* Star Topper */}
+        <mesh position={[0, 1.58, 0]}>
+          <octahedronGeometry args={[0.13, 0]} />
+          <meshStandardMaterial
+            color="#FDE047"
+            emissive="#FBBF24"
+            emissiveIntensity={0.85 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+        {/* Glowing Baubles */}
+        {[
+          [0.24, 0.6, 0.18, '#F43F5E'],
+          [-0.22, 0.72, 0.16, '#FBBF24'],
+          [0.18, 1.0, 0.16, '#38BDF8'],
+          [-0.16, 1.12, -0.14, '#F43F5E'],
+          [0.14, 0.92, -0.2, '#FBBF24'],
+        ].map(([ox, oy, oz, col], idx) => (
+          <mesh key={`bauble_${idx}`} position={[ox as number, oy as number, oz as number]}>
+            <sphereGeometry args={[0.055, 8, 8]} />
+            <meshStandardMaterial
+              color={col as string}
+              emissive={col as string}
+              emissiveIntensity={0.55 * lightCfg.lampEmissiveBoost}
+            />
+          </mesh>
+        ))}
       </group>
 
       {/* Keep reference consistency for counter top accent on Reception Counter when desk lamp unlocked */}
@@ -884,7 +1144,11 @@ export function OfficeRoomsMesh({ world, layout }: OfficeRoomsMeshProps) {
           </mesh>
           <mesh position={[0, 0.34, -0.04]}>
             <coneGeometry args={[0.13, 0.15, 10]} />
-            <meshStandardMaterial color="#FBBF24" emissive="#F59E0B" emissiveIntensity={0.75} />
+            <meshStandardMaterial
+              color="#FBBF24"
+              emissive="#F59E0B"
+              emissiveIntensity={0.75 * lightCfg.lampEmissiveBoost}
+            />
           </mesh>
         </group>
       )}
@@ -941,12 +1205,14 @@ function WalnutWorkDesk({
   accent,
   binderColor,
   dualMonitor = false,
+  lampBoost = 1,
   lampRef,
 }: {
   position: [number, number, number];
   accent: string;
   binderColor: string;
   dualMonitor?: boolean;
+  lampBoost?: number;
   lampRef?: (el: THREE.Group | null) => void;
 }) {
   return (
@@ -1039,7 +1305,11 @@ function WalnutWorkDesk({
         </mesh>
         <mesh position={[0, 0.34, -0.04]}>
           <coneGeometry args={[0.13, 0.15, 10]} />
-          <meshStandardMaterial color="#FBBF24" emissive="#F59E0B" emissiveIntensity={0.75} />
+          <meshStandardMaterial
+            color="#FBBF24"
+            emissive="#F59E0B"
+            emissiveIntensity={0.75 * lampBoost}
+          />
         </mesh>
       </group>
     </group>

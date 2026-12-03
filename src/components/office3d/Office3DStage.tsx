@@ -1,7 +1,17 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, FastForward, Gift, SkipForward, Sparkles } from 'lucide-react';
+import {
+  Crosshair,
+  FastForward,
+  Gift,
+  Moon,
+  SkipForward,
+  Sparkles,
+  Sun,
+  Sunset,
+} from 'lucide-react';
 import * as THREE from 'three';
+import type { StaffAccessory } from '../../domain/types';
 import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
   OfficeSimulationWorld,
@@ -10,7 +20,14 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { ChibiCharacterMesh } from './ChibiCharacterMesh';
 import { IsometricCameraRig, type CameraTargetState } from './IsometricCameraRig';
+import {
+  LIGHTING_MODE_LABELS,
+  LIGHTING_PRESETS,
+  resolveEffectiveLighting,
+  type EffectiveLightingPreset,
+} from './lightingPresets';
 import { OfficeRoomsMesh } from './OfficeRoomsMesh';
+import { StaffProfilePopover } from './StaffProfilePopover';
 
 interface Office3DStageProps {
   visible: boolean;
@@ -86,6 +103,11 @@ interface SceneControllerProps {
   world: OfficeSimulationWorld;
   paused: boolean;
   batterySaver: boolean;
+  uniformExec: boolean;
+  lightingPreset: EffectiveLightingPreset;
+  selectedStaffId: string | null;
+  customAccessoryMap: Record<string, StaffAccessory | null>;
+  onSelectStaff: (staffId: string) => void;
   cameraTargetRef: React.MutableRefObject<CameraTargetState>;
   overlayElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
   onOverlayListChange: (items: OverlayBadge[]) => void;
@@ -97,11 +119,15 @@ function SceneController({
   paused,
   batterySaver,
   uniformExec,
+  lightingPreset,
+  selectedStaffId,
+  customAccessoryMap,
+  onSelectStaff,
   cameraTargetRef,
   overlayElRefs,
   onOverlayListChange,
   onJobCountChange,
-}: SceneControllerProps & { uniformExec: boolean }) {
+}: SceneControllerProps) {
   const { camera, size } = useThree();
   const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
   const lastOverlayKeyRef = useRef('');
@@ -168,21 +194,38 @@ function SceneController({
     }
   });
 
+  const lightCfg = LIGHTING_PRESETS[lightingPreset];
+
   return (
     <>
-      <ambientLight intensity={0.45} color="#FFFDF9" />
-      <hemisphereLight args={['#E0F2FE', '#92400E', 0.3]} />
-      <directionalLight position={[6, 22, 15]} intensity={1.35} color="#FFF7ED" />
-      <directionalLight position={[-14, 10, 4]} intensity={0.38} color="#BAE6FD" />
+      <ambientLight intensity={lightCfg.ambientIntensity} color={lightCfg.ambientColor} />
+      <hemisphereLight args={[lightCfg.hemiSky, lightCfg.hemiGround, lightCfg.hemiIntensity]} />
+      <directionalLight
+        position={[6, 22, 15]}
+        intensity={lightCfg.keyIntensity}
+        color={lightCfg.keyColor}
+      />
+      <directionalLight
+        position={[-14, 10, 4]}
+        intensity={lightCfg.rimIntensity}
+        color={lightCfg.rimColor}
+      />
 
       <IsometricCameraRig targetRef={cameraTargetRef} />
-      <OfficeRoomsMesh world={world} layout={world.layout} />
+      <OfficeRoomsMesh
+        world={world}
+        layout={world.layout}
+        lightingPreset={lightingPreset}
+      />
 
       {world.agents.map((agent) => (
         <ChibiCharacterMesh
           key={agent.profile.id}
           agent={agent}
           uniformExec={uniformExec}
+          customAccessory={customAccessoryMap[agent.profile.id] ?? null}
+          selected={selectedStaffId === agent.profile.id}
+          onSelect={onSelectStaff}
         />
       ))}
 
@@ -195,11 +238,21 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const totalSummary = useAppStore((s) => s.totalSummary);
   const companyState = useAppStore((s) => s.companyState);
   const officeModifiers = useAppStore((s) => s.officeModifiers);
+  const savingGoals = useAppStore((s) => s.savingGoals);
+  const staffStats = useAppStore((s) => s.staffStats);
+  const shopItems = useAppStore((s) => s.shopItems);
   const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
+  const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
   const openQuestsTab = useAppStore((s) => s.openQuestsTab);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const setShopSubTab = useAppStore((s) => s.setShopSubTab);
+  const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
+  const hideBalance = useAppStore((s) => s.settings.hideBalance);
+  const lightingMode = useAppStore((s) => s.settings.lightingMode);
+  const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
 
   const companyLevel = companyState?.level ?? 1;
@@ -218,18 +271,60 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     zoom: initialPreset.zoom,
   });
   const prevTierRef = useRef<OfficeExpansionTier>(world.layout.tier);
+  const prevCompletedGoalsRef = useRef<Set<string> | null>(null);
   const [, setWorldRevision] = useState(0);
   const overlayElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [overlayItems, setOverlayItems] = useState<OverlayBadge[]>([]);
   const [jobCount, setJobCount] = useState(0);
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
 
   // Pointer gesture tracking (1-finger pan + 2-finger pinch zoom)
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
+  const pointerTravelRef = useRef(0);
+
+  const effectiveLighting = resolveEffectiveLighting(lightingMode);
+  const lightCfg = LIGHTING_PRESETS[effectiveLighting];
+
+  const customAccessoryMap = useMemo(() => {
+    const map: Record<string, StaffAccessory | null> = {};
+    for (const s of staffStats) {
+      map[s.staffId] = s.customAccessory;
+    }
+    return map;
+  }, [staffStats]);
+
+  const selectedStaff = useMemo(
+    () => (selectedStaffId ? staffStats.find((s) => s.staffId === selectedStaffId) ?? null : null),
+    [selectedStaffId, staffStats]
+  );
+
+  const vipUnlocked = useMemo(
+    () => shopItems.some((i) => i.id === 'item_vip_accessories' && i.owned),
+    [shopItems]
+  );
 
   useEffect(() => {
     world.setBalances(totalSummary.cashBalance, totalSummary.digitalBalance);
   }, [world, totalSummary.cashBalance, totalSummary.digitalBalance]);
+
+  useEffect(() => {
+    world.setSavingGoals(savingGoals);
+    const completedIds = savingGoals.filter((g) => g.completed).map((g) => g.id);
+    if (prevCompletedGoalsRef.current === null) {
+      prevCompletedGoalsRef.current = new Set(completedIds);
+      return;
+    }
+    const newlyCompleted = completedIds.some((id) => !prevCompletedGoalsRef.current!.has(id));
+    prevCompletedGoalsRef.current = new Set(completedIds);
+    if (newlyCompleted) {
+      world.triggerGoalCelebration();
+    }
+  }, [world, savingGoals]);
+
+  useEffect(() => {
+    world.setCustomAccessories(customAccessoryMap);
+  }, [world, customAccessoryMap]);
 
   useEffect(() => {
     world.setModifiers(
@@ -258,6 +353,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 1) {
+      pointerTravelRef.current = 0;
+    }
     if (pointersRef.current.size === 2) {
       const pts = Array.from(pointersRef.current.values());
       pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -274,6 +372,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     if (pointersRef.current.size === 1) {
       const dx = nextPt.x - prev.x;
       const dy = nextPt.y - prev.y;
+      pointerTravelRef.current += Math.hypot(dx, dy);
       const panBounds = getCameraPresetForTier(world.layout.tier);
       const panScale = 0.72 / Math.max(14, cameraTargetRef.current.zoom);
       const nextX = cameraTargetRef.current.x - (dx + dy) * panScale;
@@ -281,6 +380,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       cameraTargetRef.current.x = Math.min(panBounds.panMaxX, Math.max(-panBounds.panMaxX, nextX));
       cameraTargetRef.current.z = Math.min(panBounds.panMaxZ, Math.max(-panBounds.panMaxZ, nextZ));
     } else if (pointersRef.current.size === 2 && pinchDistRef.current !== null) {
+      pointerTravelRef.current += 20;
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const delta = dist - pinchDistRef.current;
@@ -297,6 +397,11 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     if (pointersRef.current.size < 2) {
       pinchDistRef.current = null;
     }
+  };
+
+  const handleSelectStaff = (staffId: string) => {
+    if (pointerTravelRef.current > 10) return;
+    setSelectedStaffId((prev) => (prev === staffId ? null : staffId));
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -321,9 +426,19 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
 
   const stopTouch = (e: React.PointerEvent) => e.stopPropagation();
 
+  const totalRewardBadges = claimableQuestCount + claimableAchievementCount;
+  const lightingIcon =
+    effectiveLighting === 'NIGHT' ? (
+      <Moon className="h-3.5 w-3.5 text-indigo-600" />
+    ) : effectiveLighting === 'SUNSET' ? (
+      <Sunset className="h-3.5 w-3.5 text-orange-500" />
+    ) : (
+      <Sun className="h-3.5 w-3.5 text-amber-500" />
+    );
+
   return (
     <section
-      className={`relative flex-1 overflow-hidden bg-gradient-to-b from-sky-200 via-blue-50 to-amber-50/90 ${
+      className={`relative flex-1 overflow-hidden bg-gradient-to-b ${lightCfg.stageBgClass} ${
         visible ? 'block' : 'hidden'
       }`}
       style={{ touchAction: 'none' }}
@@ -353,12 +468,21 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           camera={{ position: [14, 14, 14], zoom: 28, near: 0.1, far: 100 }}
           gl={{ antialias: true, alpha: true, powerPreference: 'default' }}
           className="h-full w-full"
+          onPointerMissed={() => {
+            if (pointerTravelRef.current < 10) {
+              setSelectedStaffId(null);
+            }
+          }}
         >
           <SceneController
             world={world}
             paused={paused}
             batterySaver={batterySaver}
             uniformExec={officeModifiers.equippedItemIds.includes('item_uniform_exec')}
+            lightingPreset={effectiveLighting}
+            selectedStaffId={selectedStaffId}
+            customAccessoryMap={customAccessoryMap}
+            onSelectStaff={handleSelectStaff}
             cameraTargetRef={cameraTargetRef}
             overlayElRefs={overlayElRefs}
             onOverlayListChange={setOverlayItems}
@@ -418,7 +542,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           >
             <Gift className="h-3.5 w-3.5 text-amber-500" />
             <span>Nhiệm vụ</span>
-            {claimableQuestCount > 0 && (
+            {totalRewardBadges > 0 && (
               <span className="h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
             )}
           </button>
@@ -442,22 +566,58 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           </button>
         </div>
 
-        {jobCount > 0 && (
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={handleSkip}
-            className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
+            onClick={() => void cycleLightingMode()}
+            aria-label="Đổi ánh sáng ngày đêm"
+            className="inline-flex items-center gap-1 rounded-full border-b-2 border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-slate-100 active:scale-95"
           >
-            <SkipForward className="h-3.5 w-3.5" />
-            <span>Skip ({jobCount})</span>
+            {lightingIcon}
+            <span>{LIGHTING_MODE_LABELS[lightingMode]}</span>
           </button>
-        )}
+
+          {jobCount > 0 && (
+            <button
+              type="button"
+              onClick={handleSkip}
+              className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+              <span>Skip ({jobCount})</span>
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Staff Profile Popover on Chibi Tap */}
+      {selectedStaff && (
+        <StaffProfilePopover
+          staff={selectedStaff}
+          hideBalance={hideBalance}
+          vipUnlocked={vipUnlocked}
+          onSelectAccessory={setStaffAccessory}
+          onOpenShop={() => {
+            setShopSubTab('SHOP');
+            setSelectedStaffId(null);
+            void setActiveTab('SHOP');
+          }}
+          onClose={() => setSelectedStaffId(null)}
+        />
+      )}
+
       {/* Bottom Hint */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-white/80 px-3 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200/70 backdrop-blur-sm">
-        Vuốt để xoay nhìn văn phòng • Chụm 2 ngón để thu phóng
-      </div>
+      {!selectedStaff && (
+        <div
+          className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-medium ring-1 backdrop-blur-sm ${
+            lightCfg.isDarkTheme
+              ? 'bg-slate-900/75 text-slate-200 ring-slate-700/80'
+              : 'bg-white/80 text-slate-500 ring-slate-200/70'
+          }`}
+        >
+          Chạm nhân viên để xem hồ sơ • Vuốt & chụm để điều khiển
+        </div>
+      )}
     </section>
   );
 }

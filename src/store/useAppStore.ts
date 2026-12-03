@@ -3,14 +3,18 @@ import { soundManager } from '../audio/soundManager';
 import { createAppDatabase, type AppDatabase } from '../db/database';
 import type { ISqliteDriver } from '../db/types';
 import { AccountService } from '../domain/accountService';
+import { AchievementService } from '../domain/achievementService';
 import { BackupService } from '../domain/backupService';
 import { BudgetService } from '../domain/budgetService';
+import { CategoryService } from '../domain/categoryService';
 import { CompanyProgressionService } from '../domain/companyProgressionService';
 import { getTodayIsoDate } from '../domain/formatters';
 import { LedgerService, type TransactionInput } from '../domain/ledgerService';
 import { PinSecurityService } from '../domain/pinSecurityService';
 import { QuestService } from '../domain/questService';
+import { RecurringService } from '../domain/recurringService';
 import { ReportService } from '../domain/reportService';
+import { SavingGoalService } from '../domain/savingGoalService';
 import {
   SettingsService,
   type AppSettingsState,
@@ -18,25 +22,36 @@ import {
 } from '../domain/settingsService';
 import { ShopService } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
+import { StaffStatsService } from '../domain/staffStatsService';
 import type {
   AccountType,
   AccountWithBalance,
+  AchievementView,
   Category,
+  CategoryType,
+  CeoReportCard,
   CompanyState,
   DailyTransactionGroup,
+  LightingMode,
   MonthlyBudgetItem,
   MonthlyReport,
+  MonthlyTrendPoint,
   OfficeJobEvent,
   OfficeModifiers,
   QuestItemView,
+  RecurringFrequency,
+  RecurringTemplateView,
   RewardOutcome,
+  SavingGoalView,
   ShopItemView,
+  StaffAccessory,
+  StaffStatView,
   TotalSummary,
   TransactionRecord,
 } from '../domain/types';
 
 export type AppTab = 'OFFICE' | 'HISTORY' | 'REPORTS' | 'SHOP' | 'SETTINGS';
-export type ShopSubTab = 'QUESTS' | 'SHOP';
+export type ShopSubTab = 'QUESTS' | 'ACHIEVEMENTS' | 'SHOP';
 export type SimSpeed = '1x' | '2x';
 
 export interface AppStoreState {
@@ -51,15 +66,24 @@ export interface AppStoreState {
   accounts: AccountWithBalance[];
   allAccounts: AccountWithBalance[];
   categories: Category[];
+  allCategories: Category[];
+  savingGoals: SavingGoalView[];
+  recurringTemplates: RecurringTemplateView[];
+  dueRecurringTemplates: RecurringTemplateView[];
   totalSummary: TotalSummary;
   currentMonthReport: MonthlyReport | null;
   historyGroups: DailyTransactionGroup[];
   selectedMonthReport: MonthlyReport | null;
+  sixMonthTrend: MonthlyTrendPoint[];
+  ceoReportCard: CeoReportCard | null;
   budgets: MonthlyBudgetItem[];
   companyState: CompanyState | null;
   shopItems: ShopItemView[];
   quests: QuestItemView[];
   claimableQuestCount: number;
+  achievements: AchievementView[];
+  claimableAchievementCount: number;
+  staffStats: StaffStatView[];
   officeModifiers: OfficeModifiers;
   settings: AppSettingsState;
 
@@ -81,6 +105,8 @@ export interface AppStoreState {
   setHistoryFilter: (filter: { accountId?: string | null; searchQuery?: string }) => Promise<void>;
   toggleHideBalance: () => Promise<void>;
   setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
+  setLightingMode: (mode: LightingMode) => Promise<void>;
+  cycleLightingMode: () => Promise<LightingMode>;
   setSimSpeed: (speed: SimSpeed) => void;
   subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
   dismissFloatingJob: (jobId: string) => void;
@@ -105,9 +131,80 @@ export interface AppStoreState {
   ) => Promise<AccountWithBalance>;
   toggleArchiveWallet: (id: string, archived: boolean) => Promise<void>;
 
+  createCategory: (input: {
+    name: string;
+    type: CategoryType;
+    icon?: string;
+    color?: string;
+  }) => Promise<Category>;
+  updateCategory: (
+    id: string,
+    input: { name?: string; icon?: string; color?: string }
+  ) => Promise<Category>;
+  toggleArchiveCategory: (id: string, archived: boolean) => Promise<void>;
+
+  createSavingGoal: (input: {
+    name: string;
+    targetAmount: number;
+    accountId: string;
+    icon?: string;
+    color?: string;
+    initialAmount?: number;
+  }) => Promise<SavingGoalView>;
+  updateSavingGoal: (
+    id: string,
+    input: {
+      name?: string;
+      targetAmount?: number;
+      icon?: string;
+      color?: string;
+      accountId?: string;
+    }
+  ) => Promise<SavingGoalView>;
+  allocateToSavingGoal: (
+    id: string,
+    amount: number
+  ) => Promise<{ goal: SavingGoalView; justCompleted: boolean; reward: RewardOutcome | null }>;
+  withdrawFromSavingGoal: (id: string, amount: number) => Promise<SavingGoalView>;
+  removeSavingGoal: (id: string) => Promise<void>;
+
+  createRecurringTemplate: (input: {
+    title: string;
+    type: 'INCOME' | 'EXPENSE';
+    amount: number;
+    categoryId: string;
+    accountId: string;
+    frequency: RecurringFrequency;
+    startDate: string;
+    autoApply?: boolean;
+    note?: string;
+  }) => Promise<RecurringTemplateView>;
+  updateRecurringTemplate: (
+    id: string,
+    input: {
+      title?: string;
+      amount?: number;
+      categoryId?: string;
+      accountId?: string;
+      frequency?: RecurringFrequency;
+      nextDueDate?: string;
+      autoApply?: boolean;
+      isActive?: boolean;
+      note?: string;
+    }
+  ) => Promise<RecurringTemplateView>;
+  removeRecurringTemplate: (id: string) => Promise<void>;
+  applyDueRecurring: (
+    id: string,
+    options?: { overrideAmount?: number; txDate?: string }
+  ) => Promise<{ transaction: TransactionRecord; nextDueDate: string }>;
+  skipDueRecurring: (id: string) => Promise<{ nextDueDate: string }>;
+
   purchaseShopItem: (itemId: string) => Promise<ShopItemView>;
   toggleEquipShopItem: (itemId: string, equipped: boolean) => Promise<void>;
   claimQuest: (questKey: string) => Promise<RewardOutcome>;
+  claimAchievement: (achievementId: string) => Promise<RewardOutcome>;
+  setStaffAccessory: (staffId: string, accessory: StaffAccessory | null) => Promise<void>;
 
   setupPin: (pin: string) => Promise<void>;
   verifyAndUnlockPin: (pin: string) => Promise<boolean>;
@@ -124,12 +221,17 @@ export interface AppStoreState {
 interface ServiceContainer {
   db: AppDatabase;
   accounts: AccountService;
+  categoryService: CategoryService;
+  savingGoals: SavingGoalService;
+  recurring: RecurringService;
   ledger: LedgerService;
   reports: ReportService;
   budgets: BudgetService;
   progression: CompanyProgressionService;
   shop: ShopService;
   quests: QuestService;
+  achievements: AchievementService;
+  staffStats: StaffStatsService;
   backup: BackupService;
   pin: PinSecurityService;
   settings: SettingsService;
@@ -142,6 +244,7 @@ const DEFAULT_SETTINGS_STATE: AppSettingsState = {
   sfxEnabled: true,
   bgmEnabled: true,
   batterySaver: false,
+  lightingMode: 'AUTO',
   lastAccountId: 'acc_cash',
   lastExpenseCategoryId: 'cat_exp_food',
   lastIncomeCategoryId: 'cat_inc_salary',
@@ -174,24 +277,38 @@ export function createAppStore() {
         accounts,
         allAccounts,
         categories,
+        allCategories,
+        savingGoals,
+        recurringTemplates,
+        dueRecurringTemplates,
         totalSummary,
         currentMonthReport,
         selectedMonthReport,
+        sixMonthTrend,
+        ceoReportCard,
         historyGroups,
         budgets,
         companyState,
         shopItems,
         quests,
+        achievements,
+        staffStats,
         settings,
         pinEnabled,
         pinLength,
       ] = await Promise.all([
         svc.accounts.listAccounts(false),
         svc.accounts.listAccounts(true),
-        svc.ledger.listCategories(),
+        svc.categoryService.listCategories({ includeArchived: false }),
+        svc.categoryService.listCategories({ includeArchived: true }),
+        svc.savingGoals.listGoals(false),
+        svc.recurring.listTemplates(false),
+        svc.recurring.listDueTemplates(getTodayIsoDate()),
         svc.accounts.getTotalSummary(),
         svc.reports.getMonthlyReport(thisMonthKey),
         svc.reports.getMonthlyReport(selectedMonthKey),
+        svc.reports.getSixMonthTrend(selectedMonthKey, 6),
+        svc.reports.getCeoReportCard(selectedMonthKey),
         svc.ledger.queryTransactions({
           monthKey: selectedMonthKey,
           accountId: historyAccountId ?? undefined,
@@ -201,6 +318,8 @@ export function createAppStore() {
         svc.progression.getState(),
         svc.shop.listItems(),
         svc.quests.listQuests(),
+        svc.achievements.listAchievements(),
+        svc.staffStats.listStaffStats(),
         svc.settings.getSettings(),
         svc.pin.hasPin(),
         svc.pin.getPinLength(),
@@ -208,6 +327,7 @@ export function createAppStore() {
 
       const officeModifiers = await svc.shop.getOfficeModifiers(companyState.maxStaff);
       const claimableQuestCount = quests.filter((q) => q.claimable).length;
+      const claimableAchievementCount = achievements.filter((a) => a.claimable).length;
 
       soundManager.setPreferences({
         sfxEnabled: settings.sfxEnabled,
@@ -218,15 +338,24 @@ export function createAppStore() {
         accounts,
         allAccounts,
         categories,
+        allCategories,
+        savingGoals,
+        recurringTemplates,
+        dueRecurringTemplates,
         totalSummary,
         currentMonthReport,
         selectedMonthReport,
+        sixMonthTrend,
+        ceoReportCard,
         historyGroups,
         budgets,
         companyState,
         shopItems,
         quests,
         claimableQuestCount,
+        achievements,
+        claimableAchievementCount,
+        staffStats,
         officeModifiers,
         settings,
         pinEnabled,
@@ -246,15 +375,24 @@ export function createAppStore() {
       accounts: [],
       allAccounts: [],
       categories: [],
+      allCategories: [],
+      savingGoals: [],
+      recurringTemplates: [],
+      dueRecurringTemplates: [],
       totalSummary: { totalAssets: 0, cashBalance: 0, digitalBalance: 0 },
       currentMonthReport: null,
       historyGroups: [],
       selectedMonthReport: null,
+      sixMonthTrend: [],
+      ceoReportCard: null,
       budgets: [],
       companyState: null,
       shopItems: [],
       quests: [],
       claimableQuestCount: 0,
+      achievements: [],
+      claimableAchievementCount: 0,
+      staffStats: [],
       officeModifiers: DEFAULT_MODIFIERS,
       settings: DEFAULT_SETTINGS_STATE,
 
@@ -272,13 +410,18 @@ export function createAppStore() {
         try {
           const db = await createAppDatabase(options);
           const accounts = new AccountService(db.driver);
+          const categoryService = new CategoryService(db.driver);
           const progression = new CompanyProgressionService(db.driver);
           const bus = new SimulationBus();
-          const ledger = new LedgerService(db.driver, progression, bus);
+          const savingGoals = new SavingGoalService(db.driver, accounts, progression, bus);
+          const staffStats = new StaffStatsService(db.driver);
+          const ledger = new LedgerService(db.driver, progression, bus, staffStats);
+          const recurring = new RecurringService(db.driver, ledger);
           const reports = new ReportService(db.driver);
           const budgets = new BudgetService(db.driver);
           const shop = new ShopService(db.driver, progression);
           const quests = new QuestService(db.driver, progression);
+          const achievements = new AchievementService(db.driver, progression);
           const backup = new BackupService(db.driver);
           const pin = new PinSecurityService(db.driver);
           const settings = new SettingsService(db.driver);
@@ -292,12 +435,17 @@ export function createAppStore() {
           services = {
             db,
             accounts,
+            categoryService,
+            savingGoals,
+            recurring,
             ledger,
             reports,
             budgets,
             progression,
             shop,
             quests,
+            achievements,
+            staffStats,
             backup,
             pin,
             settings,
@@ -305,6 +453,7 @@ export function createAppStore() {
             unsubBus,
           };
 
+          await recurring.processAutoApplyDue(getTodayIsoDate());
           await loadAllData();
           set({
             isReady: true,
@@ -351,7 +500,10 @@ export function createAppStore() {
 
       openQuestsTab: async () => {
         soundManager.playTap();
-        set({ activeTab: 'SHOP', shopSubTab: 'QUESTS' });
+        const { claimableQuestCount, claimableAchievementCount } = get();
+        const targetSubTab: ShopSubTab =
+          claimableQuestCount === 0 && claimableAchievementCount > 0 ? 'ACHIEVEMENTS' : 'QUESTS';
+        set({ activeTab: 'SHOP', shopSubTab: targetSubTab });
       },
 
       setSelectedMonth: async (monthKey) => {
@@ -401,6 +553,23 @@ export function createAppStore() {
           });
           return { settings: next };
         });
+      },
+
+      setLightingMode: async (mode) => {
+        const svc = requireServices();
+        await svc.settings.setSetting('lighting_mode', mode);
+        soundManager.playTap();
+        set((state) => ({
+          settings: { ...state.settings, lightingMode: mode },
+        }));
+      },
+
+      cycleLightingMode: async () => {
+        const order: LightingMode[] = ['AUTO', 'DAY', 'SUNSET', 'NIGHT'];
+        const cur = get().settings.lightingMode;
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        await get().setLightingMode(next);
+        return next;
       },
 
       setSimSpeed: (speed) => set({ simSpeed: speed }),
@@ -490,6 +659,108 @@ export function createAppStore() {
         await loadAllData();
       },
 
+      createCategory: async (input) => {
+        const svc = requireServices();
+        const created = await svc.categoryService.createCategory(input);
+        soundManager.playTap();
+        await loadAllData();
+        return created;
+      },
+
+      updateCategory: async (id, input) => {
+        const svc = requireServices();
+        const updated = await svc.categoryService.updateCategory(id, input);
+        await loadAllData();
+        return updated;
+      },
+
+      toggleArchiveCategory: async (id, archived) => {
+        const svc = requireServices();
+        await svc.categoryService.archiveCategory(id, archived);
+        await loadAllData();
+      },
+
+      createSavingGoal: async (input) => {
+        const svc = requireServices();
+        const created = await svc.savingGoals.createGoal(input);
+        soundManager.playStamp();
+        await loadAllData();
+        return created;
+      },
+
+      updateSavingGoal: async (id, input) => {
+        const svc = requireServices();
+        const updated = await svc.savingGoals.updateGoal(id, input);
+        await loadAllData();
+        return updated;
+      },
+
+      allocateToSavingGoal: async (id, amount) => {
+        const svc = requireServices();
+        const prevLevel = get().companyState?.level ?? 1;
+        const result = await svc.savingGoals.allocateToGoal(id, amount);
+        soundManager.playCoinIn();
+        await loadAllData();
+        const nextLevel = get().companyState?.level ?? 1;
+        if (nextLevel > prevLevel) soundManager.playLevelUp();
+        return result;
+      },
+
+      withdrawFromSavingGoal: async (id, amount) => {
+        const svc = requireServices();
+        const updated = await svc.savingGoals.withdrawFromGoal(id, amount);
+        soundManager.playTap();
+        await loadAllData();
+        return updated;
+      },
+
+      removeSavingGoal: async (id) => {
+        const svc = requireServices();
+        await svc.savingGoals.archiveOrDeleteGoal(id);
+        await loadAllData();
+      },
+
+      createRecurringTemplate: async (input) => {
+        const svc = requireServices();
+        const created = await svc.recurring.createTemplate(input);
+        soundManager.playStamp();
+        await loadAllData();
+        return created;
+      },
+
+      updateRecurringTemplate: async (id, input) => {
+        const svc = requireServices();
+        const updated = await svc.recurring.updateTemplate(id, input);
+        await loadAllData();
+        return updated;
+      },
+
+      removeRecurringTemplate: async (id) => {
+        const svc = requireServices();
+        await svc.recurring.deleteTemplate(id);
+        await loadAllData();
+      },
+
+      applyDueRecurring: async (id, options) => {
+        const svc = requireServices();
+        const prevLevel = get().companyState?.level ?? 1;
+        const result = await svc.recurring.applyDueTemplate(id, options);
+        if (result.transaction.type === 'INCOME') soundManager.playCoinIn();
+        else soundManager.playPaperOut();
+        await loadAllData();
+        const nextLevel = get().companyState?.level ?? 1;
+        if (nextLevel > prevLevel) soundManager.playLevelUp();
+        return result;
+      },
+
+      skipDueRecurring: async (id) => {
+        const svc = requireServices();
+        const res = await svc.recurring.skipDueOccurrence(id);
+        soundManager.playTap();
+        await loadAllData();
+        return res;
+      },
+
       purchaseShopItem: async (itemId) => {
         const svc = requireServices();
         const item = await svc.shop.purchaseItem(itemId);
@@ -512,6 +783,22 @@ export function createAppStore() {
         else soundManager.playCoinIn();
         await loadAllData();
         return outcome;
+      },
+
+      claimAchievement: async (achievementId) => {
+        const svc = requireServices();
+        const outcome = await svc.achievements.claimAchievement(achievementId);
+        if (outcome.leveledUp) soundManager.playLevelUp();
+        else soundManager.playCoinIn();
+        await loadAllData();
+        return outcome;
+      },
+
+      setStaffAccessory: async (staffId, accessory) => {
+        const svc = requireServices();
+        await svc.staffStats.setCustomAccessory(staffId, accessory);
+        soundManager.playTap();
+        await loadAllData();
       },
 
       setupPin: async (pin) => {

@@ -1,0 +1,218 @@
+import type { ISqliteDriver } from '../db/types';
+import type { CompanyProgressionService } from './companyProgressionService';
+import type { AchievementView, RewardOutcome } from './types';
+
+interface AchievementDefinition {
+  id: string;
+  title: string;
+  description: string;
+  badgeIcon: string;
+  target: number;
+  rewardXp: number;
+  rewardCoins: number;
+}
+
+export const ACHIEVEMENT_CATALOG: readonly AchievementDefinition[] = [
+  {
+    id: 'ach_first_tx',
+    title: 'Khởi Đầu Vững Chắc',
+    description: 'Ghi nhận giao dịch đầu tiên trong sổ sách công ty.',
+    badgeIcon: '🌱',
+    target: 1,
+    rewardXp: 20,
+    rewardCoins: 25,
+  },
+  {
+    id: 'ach_tx_25',
+    title: 'Sổ Sách Chuyên Nghiệp',
+    description: 'Đạt mốc 25 giao dịch được ghi nhận.',
+    badgeIcon: '📘',
+    target: 25,
+    rewardXp: 45,
+    rewardCoins: 60,
+  },
+  {
+    id: 'ach_streak_3',
+    title: 'Thói Quen Đều Đặn',
+    description: 'Duy trì chuỗi ghi chép 3 ngày liên tiếp.',
+    badgeIcon: '🔥',
+    target: 3,
+    rewardXp: 30,
+    rewardCoins: 35,
+  },
+  {
+    id: 'ach_streak_7',
+    title: 'Kỷ Luật Thép',
+    description: 'Duy trì chuỗi ghi chép 7 ngày liên tiếp.',
+    badgeIcon: '⚡',
+    target: 7,
+    rewardXp: 60,
+    rewardCoins: 80,
+  },
+  {
+    id: 'ach_first_budget',
+    title: 'Nhà Hoạch Định',
+    description: 'Thiết lập hạn mức ngân sách chi tiêu đầu tiên.',
+    badgeIcon: '🛡️',
+    target: 1,
+    rewardXp: 25,
+    rewardCoins: 30,
+  },
+  {
+    id: 'ach_first_goal',
+    title: 'Ươm Mầm Tích Lũy',
+    description: 'Tạo Hũ Mục Tiêu Tiết Kiệm đầu tiên.',
+    badgeIcon: '🐷',
+    target: 1,
+    rewardXp: 25,
+    rewardCoins: 30,
+  },
+  {
+    id: 'ach_goal_100',
+    title: 'Chạm Đích Mục Tiêu',
+    description: 'Hoàn thành 100% một Hũ Mục Tiêu Tiết Kiệm.',
+    badgeIcon: '🏆',
+    target: 1,
+    rewardXp: 55,
+    rewardCoins: 75,
+  },
+  {
+    id: 'ach_recurring_1',
+    title: 'Tự Động Hóa Dòng Tiền',
+    description: 'Tạo 1 lịch giao dịch định kỳ tự động hoặc nhắc nhở.',
+    badgeIcon: '🔁',
+    target: 1,
+    rewardXp: 25,
+    rewardCoins: 30,
+  },
+  {
+    id: 'ach_shop_3',
+    title: 'Kiến Trúc Sư Văn Phòng',
+    description: 'Sở hữu ít nhất 3 vật phẩm trong Cửa hàng 3D.',
+    badgeIcon: '🏛️',
+    target: 3,
+    rewardXp: 40,
+    rewardCoins: 50,
+  },
+  {
+    id: 'ach_level_5',
+    title: 'Tập Đoàn Vững Mạnh',
+    description: 'Đưa công ty đạt Cấp độ 5 (Headquarters).',
+    badgeIcon: '👑',
+    target: 5,
+    rewardXp: 100,
+    rewardCoins: 150,
+  },
+];
+
+interface UnlockedAchievementRow {
+  achievement_id: string;
+  unlocked_at: string;
+  claimed: number;
+}
+
+export class AchievementService {
+  constructor(
+    private driver: ISqliteDriver,
+    private progression: CompanyProgressionService
+  ) {}
+
+  async listAchievements(): Promise<AchievementView[]> {
+    const [
+      txCountRows,
+      companyState,
+      budgetCountRows,
+      goalCountRows,
+      goalDoneCountRows,
+      recurringCountRows,
+      shopCountRows,
+      unlockedRows,
+    ] = await Promise.all([
+      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM transactions'),
+      this.progression.getState(),
+      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM budgets'),
+      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM saving_goals'),
+      this.driver.query<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM saving_goals WHERE completed_at IS NOT NULL OR current_amount >= target_amount'
+      ),
+      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM recurring_templates'),
+      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM unlocked_items'),
+      this.driver.query<UnlockedAchievementRow>(
+        'SELECT achievement_id, unlocked_at, claimed FROM achievements_unlocked'
+      ),
+    ]);
+
+    const liveProgressById: Record<string, number> = {
+      ach_first_tx: Number(txCountRows[0]?.cnt ?? 0),
+      ach_tx_25: Number(txCountRows[0]?.cnt ?? 0),
+      ach_streak_3: companyState.streakDays,
+      ach_streak_7: companyState.streakDays,
+      ach_first_budget: Number(budgetCountRows[0]?.cnt ?? 0),
+      ach_first_goal: Number(goalCountRows[0]?.cnt ?? 0),
+      ach_goal_100: Number(goalDoneCountRows[0]?.cnt ?? 0),
+      ach_recurring_1: Number(recurringCountRows[0]?.cnt ?? 0),
+      ach_shop_3: Number(shopCountRows[0]?.cnt ?? 0),
+      ach_level_5: companyState.level,
+    };
+
+    const unlockedMap = new Map(unlockedRows.map((r) => [r.achievement_id, r]));
+    const nowIso = new Date().toISOString();
+
+    for (const def of ACHIEVEMENT_CATALOG) {
+      const liveVal = liveProgressById[def.id] ?? 0;
+      if (liveVal >= def.target && !unlockedMap.has(def.id)) {
+        await this.driver.run(
+          'INSERT OR IGNORE INTO achievements_unlocked (achievement_id, unlocked_at, claimed) VALUES (?, ?, 0)',
+          [def.id, nowIso]
+        );
+        unlockedMap.set(def.id, {
+          achievement_id: def.id,
+          unlocked_at: nowIso,
+          claimed: 0,
+        });
+      }
+    }
+
+    return ACHIEVEMENT_CATALOG.map((def) => {
+      const row = unlockedMap.get(def.id);
+      const unlocked = Boolean(row);
+      const claimed = row ? Number(row.claimed) === 1 : false;
+      const rawProgress = liveProgressById[def.id] ?? 0;
+      const progress = unlocked ? def.target : Math.min(def.target, rawProgress);
+
+      return {
+        ...def,
+        progress,
+        unlocked,
+        unlockedAt: row?.unlocked_at ?? null,
+        claimed,
+        claimable: unlocked && !claimed,
+      };
+    });
+  }
+
+  async claimAchievement(achievementId: string): Promise<RewardOutcome> {
+    const achievements = await this.listAchievements();
+    const target = achievements.find((a) => a.id === achievementId);
+    if (!target) {
+      throw new Error('Không tìm thấy thành tựu này');
+    }
+    if (!target.unlocked) {
+      throw new Error('Thành tựu chưa đạt điều kiện để nhận thưởng');
+    }
+    if (target.claimed) {
+      throw new Error('Bạn đã nhận thưởng thành tựu này rồi');
+    }
+
+    return this.driver.transaction(async () => {
+      const res = await this.driver.run(
+        'UPDATE achievements_unlocked SET claimed = 1 WHERE achievement_id = ? AND claimed = 0',
+        [achievementId]
+      );
+      if (res.changes === 0) {
+        throw new Error('Thành tựu đã được nhận thưởng trước đó');
+      }
+      return this.progression.grantBonusReward(target.rewardXp, target.rewardCoins);
+    });
+  }
+}

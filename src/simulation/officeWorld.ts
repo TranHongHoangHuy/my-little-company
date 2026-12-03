@@ -1,4 +1,10 @@
-import type { CarryVisual, OfficeJobEvent, RoomId, TransactionType } from '../domain/types';
+import type {
+  CarryVisual,
+  OfficeJobEvent,
+  RoomId,
+  StaffAccessory,
+  TransactionType,
+} from '../domain/types';
 import type { AnimState } from './animator';
 import {
   advanceAgentPosition,
@@ -33,7 +39,7 @@ export interface StaffProfile {
   hairStyle: HairStyle;
   hasGlasses: boolean;
   isFemale: boolean;
-  accessory?: 'headset' | 'hairclip' | 'none';
+  accessory?: StaffAccessory;
 }
 
 export const STAFF_ROSTER: readonly StaffProfile[] = [
@@ -342,6 +348,9 @@ export class OfficeSimulationWorld {
   public equipmentSpeedFactor = 1.0;
   public companyLevel = 1;
   public layout: OfficeTierLayout;
+  public goalVisuals: Array<{ id: string; progressRatio: number; color: string; completed: boolean }> =
+    [];
+  public customAccessories = new Map<string, StaffAccessory>();
 
   private maxStaff = 5;
   private rngState = 1337;
@@ -496,6 +505,52 @@ export class OfficeSimulationWorld {
 
   setSpeedMultiplier(multiplier: 1 | 2): void {
     this.speedMultiplier = multiplier;
+  }
+
+  setSavingGoals(
+    goals: Array<{ id: string; progressPct: number; color: string; completed: boolean }>
+  ): void {
+    const ordered = [...goals].sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? -1 : 1;
+      return b.progressPct - a.progressPct;
+    });
+    this.goalVisuals = ordered.slice(0, 3).map((g) => ({
+      id: g.id,
+      progressRatio: Math.max(0.08, Math.min(1, g.progressPct / 100)),
+      color: g.color,
+      completed: g.completed,
+    }));
+  }
+
+  setCustomAccessories(map: Record<string, StaffAccessory | null>): void {
+    this.customAccessories.clear();
+    for (const [staffId, acc] of Object.entries(map)) {
+      if (acc !== null) {
+        this.customAccessories.set(staffId, acc);
+      }
+    }
+  }
+
+  triggerGoalCelebration(): void {
+    this.triggerVaultBounce();
+    const pos = this.layout.props.goalShowcase;
+    this.sparkleBursts.push({
+      id: `spk_goal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      x: pos.x,
+      y: 1.2,
+      z: pos.z,
+      age: 0,
+      ttl: 1.6,
+    });
+    for (const agent of this.agents) {
+      if (!agent.activeJob) {
+        this.releaseAgentReservations(agent);
+        agent.idleMode = 'CELEBRATING';
+        agent.animState = 'CELEBRATE';
+        agent.chatBubble = '🏆';
+        agent.idleTimer = 2.0;
+      }
+    }
   }
 
   setModifiers(

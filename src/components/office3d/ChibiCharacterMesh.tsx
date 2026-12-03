@@ -1,17 +1,27 @@
 import { useFrame } from '@react-three/fiber';
 import { useRef } from 'react';
 import * as THREE from 'three';
+import type { StaffAccessory } from '../../domain/types';
 import { sampleCharacterPose } from '../../simulation/animator';
 import type { AgentSnapshot } from '../../simulation/officeWorld';
 
 interface ChibiCharacterMeshProps {
   agent: AgentSnapshot;
   uniformExec?: boolean;
+  customAccessory?: StaffAccessory | null;
+  selected?: boolean;
+  onSelect?: (staffId: string) => void;
 }
 
 const CASH_INDICES = [0, 1, 2, 3, 4, 5];
 
-export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacterMeshProps) {
+export function ChibiCharacterMesh({
+  agent,
+  uniformExec = false,
+  customAccessory = null,
+  selected = false,
+  onSelect,
+}: ChibiCharacterMeshProps) {
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -91,6 +101,7 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
   });
 
   const { profile } = agent;
+  const activeAccessory: StaffAccessory = customAccessory ?? profile.accessory ?? 'none';
   const bottomColor = uniformExec ? '#0F172A' : profile.bottomColor;
   const vestColor = uniformExec ? '#1E3A8A' : profile.vestColor;
   const sleeveColor = uniformExec ? '#1E3A8A' : profile.shirtColor;
@@ -98,7 +109,28 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
   const badgeRibbonColor = uniformExec ? '#F59E0B' : '#2563EB';
 
   return (
-    <group ref={rootRef} position={[agent.x, 0.05, agent.z]}>
+    <group
+      ref={rootRef}
+      position={[agent.x, 0.05, agent.z]}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect?.(profile.id);
+      }}
+    >
+      {/* Selected Floor Halo Ring */}
+      {selected && (
+        <group position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh>
+            <ringGeometry args={[0.38, 0.48, 24]} />
+            <meshBasicMaterial color="#38BDF8" transparent opacity={0.95} />
+          </mesh>
+          <mesh position={[0, 0, -0.005]}>
+            <ringGeometry args={[0.33, 0.38, 24]} />
+            <meshBasicMaterial color="#FBBF24" transparent opacity={0.9} />
+          </mesh>
+        </group>
+      )}
+
       {/* Soft Ground Contact Shadow */}
       <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[0.32, 16]} />
@@ -156,10 +188,27 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
           <boxGeometry args={[0.09, 0.07, 0.04]} />
           <meshStandardMaterial color="#FFFFFF" />
         </mesh>
-        <mesh position={[0, 0.68, 0.17]}>
-          <boxGeometry args={[0.055, 0.18, 0.03]} />
-          <meshStandardMaterial color={tieColor} />
-        </mesh>
+        {activeAccessory === 'bowtie' ? (
+          <group position={[0, 0.77, 0.175]}>
+            <mesh position={[-0.045, 0, 0]} rotation={[0, 0, 0.25]}>
+              <boxGeometry args={[0.08, 0.055, 0.035]} />
+              <meshStandardMaterial color="#E11D48" />
+            </mesh>
+            <mesh position={[0.045, 0, 0]} rotation={[0, 0, -0.25]}>
+              <boxGeometry args={[0.08, 0.055, 0.035]} />
+              <meshStandardMaterial color="#E11D48" />
+            </mesh>
+            <mesh position={[0, 0, 0.01]}>
+              <sphereGeometry args={[0.026, 8, 8]} />
+              <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.2} />
+            </mesh>
+          </group>
+        ) : (
+          <mesh position={[0, 0.68, 0.17]}>
+            <boxGeometry args={[0.055, 0.18, 0.03]} />
+            <meshStandardMaterial color={tieColor} />
+          </mesh>
+        )}
 
         {/* Blue/Gold Lanyard & White ID Badge */}
         <mesh position={[0.08, 0.69, 0.14]} rotation={[0.25, 0, -0.2]}>
@@ -295,8 +344,8 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
             <meshBasicMaterial color="#FDA4AF" transparent opacity={0.72} />
           </mesh>
 
-          {/* Solid Thick Glasses Frames */}
-          {profile.hasGlasses && (
+          {/* Solid Thick Glasses Frames (hidden when wearing VIP sunglasses) */}
+          {profile.hasGlasses && activeAccessory !== 'sunglasses' && (
             <group position={[0, -0.01, 0.275]}>
               {[-0.095, 0.095].map((gx, idx) => (
                 <group key={idx} position={[gx, 0, 0]}>
@@ -325,8 +374,8 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
             </group>
           )}
 
-          {/* Optional Accessory: Headset or Hairclip */}
-          {profile.accessory === 'headset' && (
+          {/* Optional Accessory: Headset, Hairclip, VIP Sunglasses or VIP Crown */}
+          {activeAccessory === 'headset' && (
             <group>
               <mesh position={[0.285, 0, 0.02]}>
                 <sphereGeometry args={[0.065, 8, 8]} />
@@ -338,11 +387,41 @@ export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacte
               </mesh>
             </group>
           )}
-          {profile.accessory === 'hairclip' && (
+          {activeAccessory === 'hairclip' && (
             <mesh position={[0.16, 0.14, 0.21]} rotation={[0, 0.3, -0.35]}>
               <boxGeometry args={[0.09, 0.032, 0.03]} />
               <meshStandardMaterial color="#F59E0B" emissive="#D97706" emissiveIntensity={0.25} />
             </mesh>
+          )}
+          {activeAccessory === 'sunglasses' && (
+            <group position={[0, -0.005, 0.28]}>
+              <mesh position={[-0.095, 0, 0]}>
+                <boxGeometry args={[0.125, 0.075, 0.022]} />
+                <meshStandardMaterial color="#0F172A" roughness={0.18} metalness={0.4} />
+              </mesh>
+              <mesh position={[0.095, 0, 0]}>
+                <boxGeometry args={[0.125, 0.075, 0.022]} />
+                <meshStandardMaterial color="#0F172A" roughness={0.18} metalness={0.4} />
+              </mesh>
+              <mesh position={[0, 0.022, 0.004]}>
+                <boxGeometry args={[0.31, 0.018, 0.024]} />
+                <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.2} />
+              </mesh>
+            </group>
+          )}
+          {activeAccessory === 'crown' && (
+            <group position={[0, 0.39, 0.02]}>
+              <mesh position={[0, 0, 0]}>
+                <cylinderGeometry args={[0.13, 0.11, 0.09, 8]} />
+                <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.42} />
+              </mesh>
+              {[-0.09, 0, 0.09].map((cx, cIdx) => (
+                <mesh key={cIdx} position={[cx, 0.07, 0.06]}>
+                  <coneGeometry args={[0.03, 0.08, 6]} />
+                  <meshStandardMaterial color="#FDE047" emissive="#F59E0B" emissiveIntensity={0.5} />
+                </mesh>
+              ))}
+            </group>
           )}
 
           {/* Hair Style */}

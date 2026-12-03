@@ -17,6 +17,8 @@ import type { AccountType, AccountWithBalance } from '../../domain/types';
 import { useAppStore } from '../../store/useAppStore';
 import { exportTextFile } from '../../utils/fileExport';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { RecurringManagerCard } from '../recurring/RecurringBannerAndModal';
+import { CategoryManagerCard } from './CategoryManagerCard';
 
 type PinModalMode = 'SETUP' | 'CHANGE' | 'DISABLE' | null;
 
@@ -300,6 +302,14 @@ export function SettingsScreen() {
                     <p className="text-[11px] text-slate-500">
                       {settings.hideBalance ? '****** đ' : formatVnd(acc.balance)}
                     </p>
+                    {(acc.allocatedGoalAmount ?? 0) > 0 && (
+                      <p className="text-[10px] font-medium text-amber-700">
+                        Khả dụng:{' '}
+                        {settings.hideBalance
+                          ? '****** đ'
+                          : formatVnd(acc.availableBalance ?? acc.balance)}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -329,6 +339,10 @@ export function SettingsScreen() {
             ))}
           </div>
         </div>
+
+        <RecurringManagerCard />
+
+        <CategoryManagerCard />
 
         {/* Backup & CSV Export */}
         <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
@@ -439,6 +453,10 @@ export function SettingsScreen() {
             />
           </div>
         </div>
+
+        <p className="pt-1 text-center text-[11px] font-medium text-slate-400">
+          My Little Company v1.3 • Hoạt động 100% Offline
+        </p>
       </div>
 
       {/* Edit Wallet Modal */}

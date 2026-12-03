@@ -3,6 +3,7 @@ import {
   Banknote,
   Briefcase,
   Car,
+  Coffee,
   Ellipsis,
   Gamepad2,
   Gift,
@@ -11,15 +12,49 @@ import {
   HeartPulse,
   Home,
   Landmark,
+  Laptop,
+  PiggyBank,
+  Plane,
   PlusCircle,
   Receipt,
+  Repeat,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Store,
+  Target,
   TrendingUp,
   Utensils,
   Wallet,
 } from 'lucide-react';
+
+export const CUSTOM_ICON_OPTIONS = [
+  'piggy-bank',
+  'target',
+  'laptop',
+  'plane',
+  'home',
+  'car',
+  'shopping-bag',
+  'utensils',
+  'coffee',
+  'gift',
+  'heart-pulse',
+  'graduation-cap',
+  'gamepad-2',
+  'sparkles',
+] as const;
+
+export const CUSTOM_COLOR_OPTIONS = [
+  '#F59E0B',
+  '#10B981',
+  '#2563EB',
+  '#E11D48',
+  '#8B5CF6',
+  '#EC4899',
+  '#0EA5E9',
+  '#EA580C',
+] as const;
 
 interface CategoryIconProps {
   name?: string | null;
@@ -66,6 +101,20 @@ export function CategoryIcon({ name, className = 'h-5 w-5' }: CategoryIconProps)
       return <Ellipsis className={className} />;
     case 'transfer':
       return <ArrowLeftRight className={className} />;
+    case 'piggy-bank':
+      return <PiggyBank className={className} />;
+    case 'target':
+      return <Target className={className} />;
+    case 'plane':
+      return <Plane className={className} />;
+    case 'laptop':
+      return <Laptop className={className} />;
+    case 'coffee':
+      return <Coffee className={className} />;
+    case 'sparkles':
+      return <Sparkles className={className} />;
+    case 'repeat':
+      return <Repeat className={className} />;
     default:
       return <Wallet className={className} />;
   }

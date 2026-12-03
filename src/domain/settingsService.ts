@@ -1,10 +1,12 @@
 import type { ISqliteDriver } from '../db/types';
+import type { LightingMode } from './types';
 
 export interface AppSettingsState {
   hideBalance: boolean;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
   batterySaver: boolean;
+  lightingMode: LightingMode;
   lastAccountId: string;
   lastExpenseCategoryId: string;
   lastIncomeCategoryId: string;
@@ -15,6 +17,13 @@ export type BooleanSettingKey =
   | 'sfx_enabled'
   | 'bgm_enabled'
   | 'battery_saver';
+
+function parseLightingMode(raw: string | undefined): LightingMode {
+  if (raw === 'DAY' || raw === 'SUNSET' || raw === 'NIGHT' || raw === 'AUTO') {
+    return raw;
+  }
+  return 'AUTO';
+}
 
 export class SettingsService {
   constructor(private driver: ISqliteDriver) {}
@@ -29,6 +38,7 @@ export class SettingsService {
       sfxEnabled: map.get('sfx_enabled') !== 'false',
       bgmEnabled: map.get('bgm_enabled') !== 'false',
       batterySaver: map.get('battery_saver') === 'true',
+      lightingMode: parseLightingMode(map.get('lighting_mode')),
       lastAccountId: map.get('last_account_id') ?? 'acc_cash',
       lastExpenseCategoryId: map.get('last_expense_category_id') ?? 'cat_exp_food',
       lastIncomeCategoryId: map.get('last_income_category_id') ?? 'cat_inc_salary',

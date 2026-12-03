@@ -4,6 +4,7 @@ import { BottomNav } from './components/hud/BottomNav';
 import { TopHud } from './components/hud/TopHud';
 import { HistoryScreen } from './components/history/HistoryScreen';
 import { QuickAddSheet } from './components/quick-add/QuickAddSheet';
+import { DueRecurringBanner } from './components/recurring/RecurringBannerAndModal';
 import { ReportsScreen } from './components/reports/ReportsScreen';
 import { PinLockScreen } from './components/security/PinLockScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
@@ -89,6 +90,7 @@ export function App() {
   return (
     <main className="mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
       <TopHud />
+      {(activeTab === 'OFFICE' || activeTab === 'HISTORY') && <DueRecurringBanner />}
 
       <Suspense
         fallback={

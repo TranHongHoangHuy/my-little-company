@@ -35,9 +35,9 @@ describe('Phase 5 ShopService & QuestService (TDD)', () => {
     expect(w.weekKey).toMatch(/^2026-W\d{2}$/);
   });
 
-  it('lists 12 catalog items, enforces level & coin gates, and computes office modifiers', async () => {
+  it('lists 16 catalog items, enforces level & coin gates, and computes office modifiers', async () => {
     let items = await shop.listItems();
-    expect(items).toHaveLength(12);
+    expect(items).toHaveLength(16);
 
     // Level 2 item blocked at Level 1
     await expect(shop.purchaseItem('item_desk_lamp')).rejects.toThrow(/Cấp 2/);

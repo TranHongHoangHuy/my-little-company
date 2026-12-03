@@ -1,6 +1,6 @@
 import type { ISqliteDriver } from './types';
 
-export const LATEST_SCHEMA_VERSION = 1;
+export const LATEST_SCHEMA_VERSION = 2;
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -109,6 +109,76 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
       await driver.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [1, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 2) {
+    const colRows = await driver.query<{ name: string }>('PRAGMA table_info(categories)');
+    const hasIsArchived = colRows.some((c) => c.name === 'is_archived');
+
+    await driver.transaction(async () => {
+      if (!hasIsArchived) {
+        await driver.exec(
+          'ALTER TABLE categories ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1));'
+        );
+      }
+
+      await driver.exec(`
+        CREATE TABLE IF NOT EXISTS saving_goals (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          target_amount INTEGER NOT NULL CHECK (target_amount > 0),
+          current_amount INTEGER NOT NULL DEFAULT 0 CHECK (current_amount >= 0),
+          icon TEXT NOT NULL,
+          color TEXT NOT NULL,
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          completed_at TEXT NULL,
+          reward_claimed INTEGER NOT NULL DEFAULT 0 CHECK (reward_claimed IN (0, 1)),
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_goals_account ON saving_goals(account_id);
+
+        CREATE TABLE IF NOT EXISTS recurring_templates (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('INCOME', 'EXPENSE')),
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          category_id TEXT NOT NULL REFERENCES categories(id),
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          frequency TEXT NOT NULL CHECK (frequency IN ('WEEKLY', 'MONTHLY')),
+          day_of_month INTEGER NULL CHECK (day_of_month IS NULL OR (day_of_month BETWEEN 1 AND 31)),
+          day_of_week INTEGER NULL CHECK (day_of_week IS NULL OR (day_of_week BETWEEN 1 AND 7)),
+          auto_apply INTEGER NOT NULL DEFAULT 0 CHECK (auto_apply IN (0, 1)),
+          is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+          next_due_date TEXT NOT NULL,
+          last_applied_date TEXT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_recurring_due ON recurring_templates(is_active, next_due_date);
+
+        CREATE TABLE IF NOT EXISTS achievements_unlocked (
+          achievement_id TEXT PRIMARY KEY,
+          unlocked_at TEXT NOT NULL,
+          claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1))
+        );
+
+        CREATE TABLE IF NOT EXISTS staff_stats (
+          staff_id TEXT PRIMARY KEY,
+          handled_count INTEGER NOT NULL DEFAULT 0,
+          handled_volume INTEGER NOT NULL DEFAULT 0,
+          custom_accessory TEXT NULL
+        );
+      `);
+
+      await driver.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [2, new Date().toISOString()]
       );
     });
   }

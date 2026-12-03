@@ -66,7 +66,10 @@ export class SqlJsDriver implements ISqliteDriver {
   }
 
   static async create(options?: { inMemory?: boolean }): Promise<SqlJsDriver> {
-    const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+    const isNodeProcess =
+      typeof process !== 'undefined' && Boolean(process.versions?.node);
+    const isBrowser =
+      typeof window !== 'undefined' && typeof document !== 'undefined' && !isNodeProcess;
     const persist = isBrowser && !options?.inMemory;
 
     let sqlPromise: Promise<SqlJsStatic>;
