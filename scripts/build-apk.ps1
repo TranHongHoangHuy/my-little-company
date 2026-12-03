@@ -12,20 +12,27 @@ try {
 
     Push-Location (Join-Path $ProjectRoot "android")
     try {
-        .\gradlew.bat assembleDebug
-        if ($LASTEXITCODE -ne 0) { throw "Gradle assembleDebug failed" }
+        .\gradlew.bat assembleRelease assembleDebug
+        if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
     } finally {
         Pop-Location
     }
 
-    $ApkSource = Join-Path $ProjectRoot "android\app\build\outputs\apk\debug\app-debug.apk"
     $ReleaseDir = Join-Path $ProjectRoot "releases"
     New-Item -ItemType Directory -Force $ReleaseDir | Out-Null
-    $ApkDest = Join-Path $ReleaseDir "MyLittleCompany-debug.apk"
-    Copy-Item $ApkSource $ApkDest -Force
 
-    $SizeMB = [math]::Round((Get-Item $ApkDest).Length / 1MB, 2)
-    Write-Output "APK built successfully: $ApkDest ($SizeMB MB)"
+    $DebugSrc = Join-Path $ProjectRoot "android\app\build\outputs\apk\debug\app-debug.apk"
+    $DebugDest = Join-Path $ReleaseDir "MyLittleCompany-debug.apk"
+    Copy-Item $DebugSrc $DebugDest -Force
+
+    $ReleaseSrc = Join-Path $ProjectRoot "android\app\build\outputs\apk\release\app-release.apk"
+    $ReleaseDest = Join-Path $ReleaseDir "MyLittleCompany-v1.2.1.apk"
+    Copy-Item $ReleaseSrc $ReleaseDest -Force
+
+    $DebugMB = [math]::Round((Get-Item $DebugDest).Length / 1MB, 2)
+    $ReleaseMB = [math]::Round((Get-Item $ReleaseDest).Length / 1MB, 2)
+    Write-Output "Debug APK built: $DebugDest ($DebugMB MB)"
+    Write-Output "Signed Release APK built: $ReleaseDest ($ReleaseMB MB)"
 } finally {
     Pop-Location
 }

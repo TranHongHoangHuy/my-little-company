@@ -1,4 +1,4 @@
-import { Building2, Coins, Eye, EyeOff } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Building2, Coins, Eye, EyeOff } from 'lucide-react';
 import { COMPANY_LEVELS } from '../../domain/companyProgressionService';
 import { formatVnd } from '../../domain/formatters';
 import { useAppStore } from '../../store/useAppStore';
@@ -29,16 +29,16 @@ export function TopHud() {
       className="z-20 shrink-0 px-3 pb-2"
       style={{ paddingTop: 'calc(var(--sat) + 10px)' }}
     >
-      <div className="rounded-3xl bg-white/95 p-3.5 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-md">
+      <div className="rounded-3xl border border-white bg-white/95 p-3.5 shadow-md shadow-slate-900/5 backdrop-blur-md">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
               <span>Tổng tài sản</span>
               <button
                 type="button"
                 onClick={() => void toggleHideBalance()}
                 aria-label={hideBalance ? 'Hiện số dư' : 'Ẩn số dư'}
-                className="rounded-full p-1 text-slate-400 transition active:scale-95 active:bg-slate-100"
+                className="rounded-full bg-slate-100 p-1 text-slate-500 transition active:scale-95"
               >
                 {hideBalance ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -51,18 +51,18 @@ export function TopHud() {
           <button
             type="button"
             onClick={() => void setActiveTab(activeTab === 'OFFICE' ? 'SHOP' : 'OFFICE')}
-            className="flex flex-col items-end gap-1 rounded-2xl bg-amber-50/90 px-2.5 py-1.5 ring-1 ring-amber-200/80 transition active:scale-95"
+            className="flex flex-col items-end gap-1 rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-500 px-3 py-1.5 text-white shadow-sm transition active:translate-y-0.5 active:scale-95"
           >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-              <Building2 className="h-3.5 w-3.5 text-amber-600" />
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <Building2 className="h-3.5 w-3.5 text-amber-100" />
               <span>Cấp {level}</span>
-              <span className="text-slate-300">•</span>
-              <Coins className="h-3.5 w-3.5 text-coin" />
-              <span className="text-amber-700">{companyState?.coins ?? 100}</span>
+              <span className="text-amber-200">•</span>
+              <Coins className="h-3.5 w-3.5 text-yellow-100" />
+              <span>{companyState?.coins ?? 100}</span>
             </div>
-            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-amber-200/70">
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-black/20">
               <div
-                className="h-full rounded-full bg-coin transition-all duration-300"
+                className="h-full rounded-full bg-white transition-all duration-300"
                 style={{ width: `${xpProgressPct}%` }}
               />
             </div>
@@ -70,14 +70,20 @@ export function TopHud() {
         </div>
 
         <div className="mt-2.5 grid grid-cols-2 gap-2">
-          <div className="flex items-center justify-between rounded-2xl bg-emerald-50/80 px-3 py-1.5 ring-1 ring-emerald-100">
-            <span className="text-[11px] font-medium text-emerald-800">Thu tháng này</span>
+          <div className="flex items-center justify-between rounded-2xl bg-emerald-500/10 px-3 py-1.5 ring-1 ring-emerald-500/25">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
+              <ArrowUpRight className="h-3.5 w-3.5 text-income" />
+              <span>Thu</span>
+            </span>
             <span className="text-xs font-bold text-income">
               {hideBalance ? '****** đ' : formatVnd(monthIncome, { showPlus: monthIncome > 0 })}
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-2xl bg-rose-50/80 px-3 py-1.5 ring-1 ring-rose-100">
-            <span className="text-[11px] font-medium text-rose-800">Chi tháng này</span>
+          <div className="flex items-center justify-between rounded-2xl bg-rose-500/10 px-3 py-1.5 ring-1 ring-rose-500/25">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-800">
+              <ArrowDownRight className="h-3.5 w-3.5 text-expense" />
+              <span>Chi</span>
+            </span>
             <span className="text-xs font-bold text-expense">
               {hideBalance ? '****** đ' : formatVnd(monthExpense > 0 ? -monthExpense : 0)}
             </span>

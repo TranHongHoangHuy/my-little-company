@@ -99,3 +99,38 @@ export function getTodayIsoDate(now: Date = new Date()): string {
   const dd = now.getDate().toString().padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
 }
+
+export function getIsoWeekInfo(dateStr: string): {
+  weekKey: string;
+  startDate: string;
+  endDate: string;
+} {
+  if (!isValidIsoDate(dateStr)) {
+    throw new Error(`Invalid ISO date: ${dateStr}`);
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = dt.getUTCDay() || 7; // Monday=1 .. Sunday=7
+  const monday = new Date(dt.getTime());
+  monday.setUTCDate(dt.getUTCDate() - (dayNum - 1));
+  const sunday = new Date(monday.getTime());
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  // Thursday in current week determines ISO week-year
+  const thursday = new Date(monday.getTime());
+  thursday.setUTCDate(monday.getUTCDate() + 3);
+  const isoYear = thursday.getUTCFullYear();
+  const jan1 = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNo = Math.ceil(((thursday.getTime() - jan1.getTime()) / 86_400_000 + 1) / 7);
+
+  const fmt = (val: Date) =>
+    `${val.getUTCFullYear().toString().padStart(4, '0')}-${(val.getUTCMonth() + 1)
+      .toString()
+      .padStart(2, '0')}-${val.getUTCDate().toString().padStart(2, '0')}`;
+
+  return {
+    weekKey: `${isoYear}-W${weekNo.toString().padStart(2, '0')}`,
+    startDate: fmt(monday),
+    endDate: fmt(sunday),
+  };
+}

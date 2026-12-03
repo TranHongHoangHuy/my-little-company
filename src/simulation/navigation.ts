@@ -1,38 +1,29 @@
 import {
-  EDGES,
+  DEFAULT_TIER1_LAYOUT,
   INTERIOR_WALLS,
-  NODES,
-  WALKABLE_BOUNDS,
+  type ObstacleRect,
+  type OfficeTierLayout,
   type StationId,
   type Vec2,
   type WallSegment,
 } from './officeLayout';
 
-const ADJACENCY: Record<StationId, Array<{ id: StationId; cost: number }>> = (() => {
-  const map = {} as Record<StationId, Array<{ id: StationId; cost: number }>>;
-  for (const key of Object.keys(NODES) as StationId[]) {
-    map[key] = [];
-  }
-  for (const [a, b] of EDGES) {
-    const dx = NODES[a].x - NODES[b].x;
-    const dz = NODES[a].z - NODES[b].z;
-    const cost = Math.hypot(dx, dz);
-    map[a].push({ id: b, cost });
-    map[b].push({ id: a, cost });
-  }
-  return map;
-})();
+export interface NeighborAgentInfo {
+  x: number;
+  z: number;
+  isMoving?: boolean;
+  isSeated?: boolean;
+}
+
+const GRID_CELL = 0.28;
+const OBSTACLE_MARGIN = 0.22;
+const SMOOTH_MARGIN = 0.20;
 
 function ccw(ax: number, az: number, bx: number, bz: number, cx: number, cz: number): number {
   return (cz - az) * (bx - ax) - (bz - az) * (cx - ax);
 }
 
-export function segmentsIntersect(
-  a: Vec2,
-  b: Vec2,
-  c: Vec2,
-  d: Vec2
-): boolean {
+export function segmentsIntersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
   const d1 = ccw(a.x, a.z, c.x, c.z, d.x, d.z);
   const d2 = ccw(b.x, b.z, c.x, c.z, d.x, d.z);
   const d3 = ccw(a.x, a.z, b.x, b.z, c.x, c.z);
@@ -56,108 +47,429 @@ export function pathCrossesAnyWall(
   return false;
 }
 
-export function findNearestVisibleNode(from: Vec2): StationId {
-  let bestId: StationId = 'CORRIDOR_CENTER';
-  let bestDist = Infinity;
-
-  for (const id of Object.keys(NODES) as StationId[]) {
-    const node = NODES[id];
-    const dist = Math.hypot(node.x - from.x, node.z - from.z);
-    if (dist < bestDist && !pathCrossesAnyWall([from, node])) {
-      bestDist = dist;
-      bestId = id;
-    }
-  }
-
-  if (bestDist < Infinity) return bestId;
-
-  // Fallback to Euclidean nearest node if right against a corner
-  for (const id of Object.keys(NODES) as StationId[]) {
-    const node = NODES[id];
-    const dist = Math.hypot(node.x - from.x, node.z - from.z);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestId = id;
-    }
-  }
-  return bestId;
+function pointInsideRect(p: Vec2, rect: ObstacleRect, margin = 0): boolean {
+  return (
+    p.x >= rect.minX - margin &&
+    p.x <= rect.maxX + margin &&
+    p.z >= rect.minZ - margin &&
+    p.z <= rect.maxZ + margin
+  );
 }
 
-export function findWaypointPath(from: Vec2, targetId: StationId): Vec2[] {
-  const targetPos = NODES[targetId];
-  if (Math.hypot(targetPos.x - from.x, targetPos.z - from.z) < 0.05) {
-    return [{ ...targetPos }];
-  }
+/** Liang-Barsky slab clipping test for segment AB against an AABB expanded by `margin`. */
+export function segmentIntersectsRect(
+  a: Vec2,
+  b: Vec2,
+  rect: ObstacleRect,
+  margin = 0
+): boolean {
+  const minX = rect.minX - margin;
+  const maxX = rect.maxX + margin;
+  const minZ = rect.minZ - margin;
+  const maxZ = rect.maxZ + margin;
 
-  if (!pathCrossesAnyWall([from, targetPos])) {
-    return [{ ...targetPos }];
-  }
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
 
-  const startId = findNearestVisibleNode(from);
-  const dist = new Map<StationId, number>();
-  const prev = new Map<StationId, StationId | null>();
-  const unvisited = new Set<StationId>(Object.keys(NODES) as StationId[]);
+  let tMin = 0;
+  let tMax = 1;
 
-  for (const id of unvisited) {
-    dist.set(id, Infinity);
-    prev.set(id, null);
-  }
-  dist.set(startId, 0);
+  const axes: ReadonlyArray<[number, number, number, number]> = [
+    [-dx, a.x - minX, dx, maxX - a.x],
+    [-dz, a.z - minZ, dz, maxZ - a.z],
+  ];
 
-  while (unvisited.size > 0) {
-    let current: StationId | null = null;
-    let currentDist = Infinity;
-    for (const id of unvisited) {
-      const d = dist.get(id) ?? Infinity;
-      if (d < currentDist) {
-        currentDist = d;
-        current = id;
-      }
-    }
-    if (current === null || current === targetId || currentDist === Infinity) break;
-
-    unvisited.delete(current);
-    for (const edge of ADJACENCY[current]) {
-      if (!unvisited.has(edge.id)) continue;
-      const alt = currentDist + edge.cost;
-      if (alt < (dist.get(edge.id) ?? Infinity)) {
-        dist.set(edge.id, alt);
-        prev.set(edge.id, current);
+  for (const [p1, q1, p2, q2] of axes) {
+    for (const [p, q] of [
+      [p1, q1],
+      [p2, q2],
+    ]) {
+      if (Math.abs(p) < 1e-9) {
+        if (q < 0) return false;
+      } else {
+        const r = q / p;
+        if (p < 0) {
+          if (r > tMax) return false;
+          if (r > tMin) tMin = r;
+        } else {
+          if (r < tMin) return false;
+          if (r < tMax) tMax = r;
+        }
       }
     }
   }
 
-  const nodeChain: StationId[] = [];
-  let cursor: StationId | null = targetId;
-  while (cursor) {
-    nodeChain.unshift(cursor);
-    cursor = prev.get(cursor) ?? null;
-  }
-
-  if (nodeChain[0] !== startId) {
-    return [{ ...NODES[startId] }, { ...targetPos }];
-  }
-
-  const waypoints = nodeChain.map((id) => ({ ...NODES[id] }));
-  if (waypoints.length > 0 && Math.hypot(waypoints[0].x - from.x, waypoints[0].z - from.z) < 0.12) {
-    waypoints.shift();
-  }
-  return waypoints.length > 0 ? waypoints : [{ ...targetPos }];
+  return tMin <= tMax;
 }
 
-export function clampWalkable(pos: Vec2): Vec2 {
-  return {
-    x: Math.min(WALKABLE_BOUNDS.maxX, Math.max(WALKABLE_BOUNDS.minX, pos.x)),
-    z: Math.min(WALKABLE_BOUNDS.maxZ, Math.max(WALKABLE_BOUNDS.minZ, pos.z)),
+export function segmentIntersectsAnyObstacle(
+  a: Vec2,
+  b: Vec2,
+  obstacles: readonly ObstacleRect[],
+  margin = 0
+): boolean {
+  for (const rect of obstacles) {
+    if (segmentIntersectsRect(a, b, rect, margin)) return true;
+  }
+  return false;
+}
+
+export function pathCrossesAnyObstacle(
+  points: readonly Vec2[],
+  obstacles: readonly ObstacleRect[],
+  margin = 0
+): boolean {
+  for (let i = 0; i < points.length - 1; i++) {
+    if (segmentIntersectsAnyObstacle(points[i], points[i + 1], obstacles, margin)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface NavGrid {
+  cols: number;
+  rows: number;
+  minX: number;
+  minZ: number;
+  blocked: Uint8Array;
+}
+
+const navGridCache = new WeakMap<OfficeTierLayout, NavGrid>();
+
+function isPointBlocked(pos: Vec2, obstacles: readonly ObstacleRect[], margin: number): boolean {
+  for (const rect of obstacles) {
+    if (pointInsideRect(pos, rect, margin)) return true;
+  }
+  return false;
+}
+
+function getOrBuildNavGrid(layout: OfficeTierLayout): NavGrid {
+  const cached = navGridCache.get(layout);
+  if (cached) return cached;
+
+  const { walkableBounds, obstacles } = layout;
+  const cols = Math.floor((walkableBounds.maxX - walkableBounds.minX) / GRID_CELL) + 1;
+  const rows = Math.floor((walkableBounds.maxZ - walkableBounds.minZ) / GRID_CELL) + 1;
+  const blocked = new Uint8Array(cols * rows);
+
+  for (let r = 0; r < rows; r++) {
+    const z = walkableBounds.minZ + r * GRID_CELL;
+    for (let c = 0; c < cols; c++) {
+      const x = walkableBounds.minX + c * GRID_CELL;
+      if (isPointBlocked({ x, z }, obstacles, OBSTACLE_MARGIN)) {
+        blocked[r * cols + c] = 1;
+      }
+    }
+  }
+
+  const grid: NavGrid = {
+    cols,
+    rows,
+    minX: walkableBounds.minX,
+    minZ: walkableBounds.minZ,
+    blocked,
   };
+  navGridCache.set(layout, grid);
+  return grid;
+}
+
+function cellCenter(grid: NavGrid, col: number, row: number): Vec2 {
+  return {
+    x: grid.minX + col * GRID_CELL,
+    z: grid.minZ + row * GRID_CELL,
+  };
+}
+
+function findClosestOpenCell(
+  grid: NavGrid,
+  pos: Vec2,
+  obstacles: readonly ObstacleRect[]
+): { col: number; row: number } {
+  const baseCol = Math.max(0, Math.min(grid.cols - 1, Math.round((pos.x - grid.minX) / GRID_CELL)));
+  const baseRow = Math.max(0, Math.min(grid.rows - 1, Math.round((pos.z - grid.minZ) / GRID_CELL)));
+
+  if (grid.blocked[baseRow * grid.cols + baseCol] === 0) {
+    return { col: baseCol, row: baseRow };
+  }
+
+  let bestCol = baseCol;
+  let bestRow = baseRow;
+  let bestScore = Infinity;
+
+  for (let radius = 1; radius <= 5; radius++) {
+    for (let dr = -radius; dr <= radius; dr++) {
+      for (let dc = -radius; dc <= radius; dc++) {
+        const c = baseCol + dc;
+        const r = baseRow + dr;
+        if (c < 0 || c >= grid.cols || r < 0 || r >= grid.rows) continue;
+        if (grid.blocked[r * grid.cols + c] !== 0) continue;
+
+        const center = cellCenter(grid, c, r);
+        const dist = Math.hypot(center.x - pos.x, center.z - pos.z);
+        const linePenalty = segmentIntersectsAnyObstacle(pos, center, obstacles, 0.04) ? 2.0 : 0;
+        const score = dist + linePenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCol = c;
+          bestRow = r;
+        }
+      }
+    }
+    if (bestScore < Infinity) {
+      return { col: bestCol, row: bestRow };
+    }
+  }
+
+  return { col: baseCol, row: baseRow };
+}
+
+function smoothWaypoints(
+  rawPoints: Vec2[],
+  obstacles: readonly ObstacleRect[]
+): Vec2[] {
+  if (rawPoints.length <= 2) return rawPoints;
+
+  const smoothed: Vec2[] = [rawPoints[0]];
+  let anchor = 0;
+
+  while (anchor < rawPoints.length - 1) {
+    let furthest = anchor + 1;
+    for (let probe = rawPoints.length - 1; probe > anchor + 1; probe--) {
+      if (!segmentIntersectsAnyObstacle(rawPoints[anchor], rawPoints[probe], obstacles, SMOOTH_MARGIN)) {
+        furthest = probe;
+        break;
+      }
+    }
+    smoothed.push(rawPoints[furthest]);
+    anchor = furthest;
+  }
+
+  return smoothed;
+}
+
+const DIRECTIONS_8: ReadonlyArray<readonly [number, number, number]> = [
+  [1, 0, 1],
+  [-1, 0, 1],
+  [0, 1, 1],
+  [0, -1, 1],
+  [1, 1, Math.SQRT2],
+  [1, -1, Math.SQRT2],
+  [-1, 1, Math.SQRT2],
+  [-1, -1, Math.SQRT2],
+];
+
+export function findPathToPoint(
+  from: Vec2,
+  to: Vec2,
+  layout: OfficeTierLayout = DEFAULT_TIER1_LAYOUT
+): Vec2[] {
+  if (Math.hypot(to.x - from.x, to.z - from.z) < 0.05) {
+    return [{ ...to }];
+  }
+
+  if (!segmentIntersectsAnyObstacle(from, to, layout.obstacles, OBSTACLE_MARGIN)) {
+    return [{ ...to }];
+  }
+
+  const grid = getOrBuildNavGrid(layout);
+  const startCell = findClosestOpenCell(grid, from, layout.obstacles);
+  const goalCell = findClosestOpenCell(grid, to, layout.obstacles);
+
+  const total = grid.cols * grid.rows;
+  const gScore = new Float32Array(total).fill(Infinity);
+  const fScore = new Float32Array(total).fill(Infinity);
+  const parent = new Int32Array(total).fill(-1);
+  const closed = new Uint8Array(total);
+  const inOpen = new Uint8Array(total);
+
+  const startIdx = startCell.row * grid.cols + startCell.col;
+  const goalIdx = goalCell.row * grid.cols + goalCell.col;
+
+  gScore[startIdx] = 0;
+  fScore[startIdx] = Math.hypot(goalCell.col - startCell.col, goalCell.row - startCell.row);
+  const openList: number[] = [startIdx];
+  inOpen[startIdx] = 1;
+
+  let reached = false;
+  while (openList.length > 0) {
+    let bestPos = 0;
+    let bestF = fScore[openList[0]];
+    for (let i = 1; i < openList.length; i++) {
+      const f = fScore[openList[i]];
+      if (f < bestF) {
+        bestF = f;
+        bestPos = i;
+      }
+    }
+
+    const current = openList[bestPos];
+    openList[bestPos] = openList[openList.length - 1];
+    openList.pop();
+    inOpen[current] = 0;
+
+    if (current === goalIdx) {
+      reached = true;
+      break;
+    }
+
+    closed[current] = 1;
+    const c = current % grid.cols;
+    const r = Math.floor(current / grid.cols);
+
+    for (const [dc, dr, stepCost] of DIRECTIONS_8) {
+      const nc = c + dc;
+      const nr = r + dr;
+      if (nc < 0 || nc >= grid.cols || nr < 0 || nr >= grid.rows) continue;
+
+      const nIdx = nr * grid.cols + nc;
+      if (closed[nIdx] === 1 || grid.blocked[nIdx] === 1) continue;
+
+      // Prevent diagonal corner-cutting across table/wall corners
+      if (dc !== 0 && dr !== 0) {
+        if (grid.blocked[r * grid.cols + nc] === 1 || grid.blocked[nr * grid.cols + c] === 1) {
+          continue;
+        }
+      }
+
+      const tentativeG = gScore[current] + stepCost;
+      if (tentativeG < gScore[nIdx]) {
+        parent[nIdx] = current;
+        gScore[nIdx] = tentativeG;
+        fScore[nIdx] = tentativeG + Math.hypot(goalCell.col - nc, goalCell.row - nr);
+        if (inOpen[nIdx] === 0) {
+          openList.push(nIdx);
+          inOpen[nIdx] = 1;
+        }
+      }
+    }
+  }
+
+  if (!reached) {
+    return [{ ...to }];
+  }
+
+  const chain: Vec2[] = [];
+  let cursor = goalIdx;
+  while (cursor !== -1) {
+    const cc = cursor % grid.cols;
+    const rr = Math.floor(cursor / grid.cols);
+    chain.unshift(cellCenter(grid, cc, rr));
+    if (cursor === startIdx) break;
+    cursor = parent[cursor];
+  }
+
+  const rawPoints = [{ ...from }, ...chain, { ...to }];
+  const smoothed = smoothWaypoints(rawPoints, layout.obstacles);
+  smoothed.shift(); // remove `from`
+
+  if (smoothed.length > 0 && Math.hypot(smoothed[0].x - from.x, smoothed[0].z - from.z) < 0.08) {
+    if (smoothed.length > 1) smoothed.shift();
+  }
+
+  return smoothed.length > 0 ? smoothed : [{ ...to }];
+}
+
+export function findWaypointPath(
+  from: Vec2,
+  targetId: StationId,
+  layout: OfficeTierLayout = DEFAULT_TIER1_LAYOUT
+): Vec2[] {
+  const targetPos = layout.nodes[targetId] ?? DEFAULT_TIER1_LAYOUT.nodes[targetId];
+  return findPathToPoint(from, targetPos, layout);
+}
+
+export function clampWalkable(
+  pos: Vec2,
+  bounds: OfficeTierLayout['walkableBounds'] = DEFAULT_TIER1_LAYOUT.walkableBounds
+): Vec2 {
+  return {
+    x: Math.min(bounds.maxX, Math.max(bounds.minX, pos.x)),
+    z: Math.min(bounds.maxZ, Math.max(bounds.minZ, pos.z)),
+  };
+}
+
+export function resolveObstacleCollisions(
+  pos: Vec2,
+  obstacles: readonly ObstacleRect[],
+  bounds: OfficeTierLayout['walkableBounds'],
+  radius = 0.2
+): Vec2 {
+  let x = pos.x;
+  let z = pos.z;
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const rect of obstacles) {
+      const closestX = Math.max(rect.minX, Math.min(rect.maxX, x));
+      const closestZ = Math.max(rect.minZ, Math.min(rect.maxZ, z));
+      const dx = x - closestX;
+      const dz = z - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq > radius * radius) continue;
+
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = radius - dist;
+        x += (dx / dist) * push;
+        z += (dz / dist) * push;
+      } else {
+        // Center landed inside obstacle: push out through the nearest face + radius
+        const leftPen = x - rect.minX;
+        const rightPen = rect.maxX - x;
+        const topPen = z - rect.minZ;
+        const bottomPen = rect.maxZ - z;
+        const minPen = Math.min(leftPen, rightPen, topPen, bottomPen);
+        if (minPen === leftPen) x = rect.minX - radius;
+        else if (minPen === rightPen) x = rect.maxX + radius;
+        else if (minPen === topPen) z = rect.minZ - radius;
+        else z = rect.maxZ + radius;
+      }
+    }
+  }
+
+  return clampWalkable({ x, z }, bounds);
+}
+
+function chooseSafeSidestepDir(
+  agentPos: Vec2,
+  dirX: number,
+  dirZ: number,
+  layout?: OfficeTierLayout
+): { x: number; z: number } {
+  const rightX = -dirZ;
+  const rightZ = dirX;
+  if (!layout) return { x: rightX, z: rightZ };
+
+  const probeDist = 0.48;
+  const probeR = {
+    x: agentPos.x + rightX * probeDist,
+    z: agentPos.z + rightZ * probeDist,
+  };
+  if (!segmentIntersectsAnyObstacle(agentPos, probeR, layout.obstacles, 0.16)) {
+    return { x: rightX, z: rightZ };
+  }
+
+  const leftX = dirZ;
+  const leftZ = -dirX;
+  const probeL = {
+    x: agentPos.x + leftX * probeDist,
+    z: agentPos.z + leftZ * probeDist,
+  };
+  if (!segmentIntersectsAnyObstacle(agentPos, probeL, layout.obstacles, 0.16)) {
+    return { x: leftX, z: leftZ };
+  }
+
+  return { x: 0, z: 0 };
 }
 
 export function advanceAgentPosition(
   agentPos: Vec2,
   targetPos: Vec2,
-  neighbors: readonly Vec2[],
+  neighbors: ReadonlyArray<Vec2 | NeighborAgentInfo>,
   speed: number,
-  dt: number
+  dt: number,
+  layout?: OfficeTierLayout
 ): { x: number; z: number; rotationY: number; arrived: boolean } {
   const dx = targetPos.x - agentPos.x;
   const dz = targetPos.z - agentPos.z;
@@ -174,24 +486,60 @@ export function advanceAgentPosition(
 
   const dirX = dx / distToTarget;
   const dirZ = dz / distToTarget;
+  const sidestep = chooseSafeSidestepDir(agentPos, dirX, dirZ, layout);
 
   let steerX = dirX;
   let steerZ = dirZ;
 
-  // Mutual separation + right-hand corridor sidestep when neighbors are close
-  const avoidRadius = 0.85;
   for (const other of neighbors) {
     const ox = agentPos.x - other.x;
     const oz = agentPos.z - other.z;
     const d = Math.hypot(ox, oz);
-    if (d > 0.0001 && d < avoidRadius) {
-      const weight = (avoidRadius - d) / avoidRadius;
-      // Radial push away from neighbor
-      steerX += (ox / d) * weight * 1.45;
-      steerZ += (oz / d) * weight * 1.45;
-      // Right-hand tangential sidestep relative to heading (-dirZ, dirX) prevents head-on lock
-      steerX += -dirZ * weight * 1.15;
-      steerZ += dirX * weight * 1.15;
+    if (d <= 0.0001) continue;
+
+    const isSeated = 'isSeated' in other && Boolean(other.isSeated);
+    const isMoving = 'isMoving' in other ? other.isMoving !== false : true;
+    const aheadDot = (dirX * (other.x - agentPos.x) + dirZ * (other.z - agentPos.z)) / d;
+
+    if (isSeated) {
+      const avoidR = 0.38;
+      if (d < avoidR) {
+        const w = (avoidR - d) / avoidR;
+        steerX += (ox / d) * w * 0.6;
+        steerZ += (oz / d) * w * 0.6;
+      }
+      continue;
+    }
+
+    if (!isMoving) {
+      const avoidR = 0.56;
+      if (d < avoidR) {
+        const w = (avoidR - d) / avoidR;
+        if (distToTarget < 0.45) {
+          steerX += (ox / d) * w * 0.2;
+          steerZ += (oz / d) * w * 0.2;
+        } else {
+          steerX += (ox / d) * w * 1.0;
+          steerZ += (oz / d) * w * 1.0;
+          if (aheadDot > 0.35) {
+            steerX += sidestep.x * w * 0.65;
+            steerZ += sidestep.z * w * 0.65;
+          }
+        }
+      }
+      continue;
+    }
+
+    // Both moving: gentle mutual separation + wall-aware sidestep when approaching
+    const avoidR = 0.82;
+    if (d < avoidR) {
+      const w = (avoidR - d) / avoidR;
+      steerX += (ox / d) * w * 1.35;
+      steerZ += (oz / d) * w * 1.35;
+      if (aheadDot > -0.15) {
+        steerX += sidestep.x * w * 1.1;
+        steerZ += sidestep.z * w * 1.1;
+      }
     }
   }
 
@@ -200,10 +548,14 @@ export function advanceAgentPosition(
   const normZ = steerZ / steerLen;
 
   const step = Math.min(distToTarget, speed * dt);
-  const next = clampWalkable({
+  const candidate = {
     x: agentPos.x + normX * step,
     z: agentPos.z + normZ * step,
-  });
+  };
+
+  const next = layout
+    ? resolveObstacleCollisions(candidate, layout.obstacles, layout.walkableBounds, 0.2)
+    : clampWalkable(candidate);
 
   const nextDist = Math.hypot(targetPos.x - next.x, targetPos.z - next.z);
   return {

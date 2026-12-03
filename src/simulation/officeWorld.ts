@@ -1,7 +1,21 @@
 import type { CarryVisual, OfficeJobEvent, RoomId, TransactionType } from '../domain/types';
 import type { AnimState } from './animator';
-import { advanceAgentPosition, findWaypointPath } from './navigation';
-import { NODES, type StationId, type Vec2 } from './officeLayout';
+import {
+  advanceAgentPosition,
+  findPathToPoint,
+  segmentIntersectsAnyObstacle,
+  type NeighborAgentInfo,
+} from './navigation';
+import {
+  buildOfficeTierLayout,
+  type ActionSlot,
+  type BreakFacilityId,
+  type BreakFacilitySpec,
+  type OfficeTierLayout,
+  type StationId,
+  type Vec2,
+  type WorkstationSpec,
+} from './officeLayout';
 
 export type DepartmentId = 'RECEPTION' | 'ACCOUNTING' | 'TREASURY' | 'VAULT';
 export type HairStyle = 'wavy' | 'parted' | 'bob';
@@ -12,10 +26,14 @@ export interface StaffProfile {
   department: DepartmentId;
   homeStation: StationId;
   shirtColor: string;
+  vestColor: string;
+  tieColor: string;
+  bottomColor: string;
   hairColor: string;
   hairStyle: HairStyle;
   hasGlasses: boolean;
   isFemale: boolean;
+  accessory?: 'headset' | 'hairclip' | 'none';
 }
 
 export const STAFF_ROSTER: readonly StaffProfile[] = [
@@ -24,116 +42,158 @@ export const STAFF_ROSTER: readonly StaffProfile[] = [
     name: 'Minh',
     department: 'RECEPTION',
     homeStation: 'DESK_MINH',
-    shirtColor: '#EFF6FF',
+    shirtColor: '#F8FAFC',
+    vestColor: '#1D4ED8',
+    tieColor: '#F43F5E',
+    bottomColor: '#0F172A',
     hairColor: '#5C3A28',
     hairStyle: 'wavy',
     hasGlasses: true,
     isFemale: false,
+    accessory: 'headset',
   },
   {
     id: 'staff_lan',
     name: 'Lan',
     department: 'ACCOUNTING',
     homeStation: 'DESK_LAN',
-    shirtColor: '#FEF9C3',
+    shirtColor: '#F8FAFC',
+    vestColor: '#D97706',
+    tieColor: '#1E3A8A',
+    bottomColor: '#292524',
     hairColor: '#4A2C20',
     hairStyle: 'bob',
     hasGlasses: false,
     isFemale: true,
+    accessory: 'hairclip',
   },
   {
     id: 'staff_hung',
     name: 'Hùng',
     department: 'ACCOUNTING',
     homeStation: 'DESK_HUNG',
-    shirtColor: '#DBEAFE',
+    shirtColor: '#F8FAFC',
+    vestColor: '#EA580C',
+    tieColor: '#1E293B',
+    bottomColor: '#1E293B',
     hairColor: '#2B2420',
     hairStyle: 'parted',
     hasGlasses: true,
     isFemale: false,
+    accessory: 'none',
   },
   {
     id: 'staff_mai',
     name: 'Mai',
     department: 'TREASURY',
     homeStation: 'DESK_MAI',
-    shirtColor: '#FFEDD5',
+    shirtColor: '#F8FAFC',
+    vestColor: '#6D28D9',
+    tieColor: '#FBBF24',
+    bottomColor: '#1E293B',
     hairColor: '#3E2723',
     hairStyle: 'bob',
     hasGlasses: false,
     isFemale: true,
+    accessory: 'hairclip',
   },
   {
     id: 'staff_tuan',
     name: 'Tuấn',
     department: 'VAULT',
     homeStation: 'DESK_TUAN',
-    shirtColor: '#DCFCE7',
+    shirtColor: '#F8FAFC',
+    vestColor: '#047857',
+    tieColor: '#F59E0B',
+    bottomColor: '#1F2937',
     hairColor: '#4E342E',
     hairStyle: 'wavy',
     hasGlasses: false,
     isFemale: false,
+    accessory: 'none',
   },
   {
     id: 'staff_linh',
     name: 'Linh',
     department: 'RECEPTION',
     homeStation: 'DESK_EXTRA_1',
-    shirtColor: '#E0F2FE',
+    shirtColor: '#F8FAFC',
+    vestColor: '#2563EB',
+    tieColor: '#F59E0B',
+    bottomColor: '#0F172A',
     hairColor: '#3B2820',
     hairStyle: 'bob',
     hasGlasses: true,
     isFemale: true,
+    accessory: 'hairclip',
   },
   {
     id: 'staff_nam',
     name: 'Nam',
     department: 'ACCOUNTING',
     homeStation: 'DESK_EXTRA_2',
-    shirtColor: '#FEF3C7',
+    shirtColor: '#F8FAFC',
+    vestColor: '#B45309',
+    tieColor: '#38BDF8',
+    bottomColor: '#1C1917',
     hairColor: '#26201D',
     hairStyle: 'parted',
     hasGlasses: false,
     isFemale: false,
+    accessory: 'none',
   },
   {
     id: 'staff_thao',
     name: 'Thảo',
     department: 'TREASURY',
     homeStation: 'DESK_EXTRA_3',
-    shirtColor: '#FED7AA',
+    shirtColor: '#F8FAFC',
+    vestColor: '#7C3AED',
+    tieColor: '#06B6D4',
+    bottomColor: '#0F172A',
     hairColor: '#543526',
     hairStyle: 'bob',
     hasGlasses: false,
     isFemale: true,
+    accessory: 'none',
   },
   {
     id: 'staff_duc',
     name: 'Đức',
     department: 'VAULT',
     homeStation: 'DESK_EXTRA_4',
-    shirtColor: '#D1FAE5',
+    shirtColor: '#F8FAFC',
+    vestColor: '#065F46',
+    tieColor: '#FBBF24',
+    bottomColor: '#111827',
     hairColor: '#2C221E',
     hairStyle: 'wavy',
     hasGlasses: true,
     isFemale: false,
+    accessory: 'headset',
   },
   {
     id: 'staff_trang',
     name: 'Trang',
     department: 'RECEPTION',
     homeStation: 'DESK_EXTRA_5',
-    shirtColor: '#EFF6FF',
+    shirtColor: '#F8FAFC',
+    vestColor: '#0284C7',
+    tieColor: '#FB7185',
+    bottomColor: '#1E293B',
     hairColor: '#4B2E22',
     hairStyle: 'bob',
     hasGlasses: false,
     isFemale: true,
+    accessory: 'hairclip',
   },
 ];
 
+type JobStationKey = 'RECEPTION_DESK' | 'ACCOUNTING_DESK' | 'TREASURY_SERVER' | 'VAULT_SHELF' | 'EXIT';
+
 interface JobStage {
   room: RoomId;
-  station: StationId;
+  station: JobStationKey;
   phase: 'PICKUP' | 'APPROVE' | 'DEPOSIT';
   durationSec: number;
 }
@@ -144,6 +204,7 @@ interface ActiveJobExecution {
   stageIndex: number;
   inAction: boolean;
   actionTimer: number;
+  targetSlot: ActionSlot;
   waypoints: Vec2[];
 }
 
@@ -160,9 +221,20 @@ export interface AgentSnapshot {
   chatBubble: string | null;
   activeJob: ActiveJobExecution | null;
   waypoints: Vec2[];
-  idleMode: 'GO_HOME' | 'AT_DESK' | 'GO_BREAK' | 'RESTING' | 'CHATTING' | 'CELEBRATING';
+  idleMode:
+    | 'GO_HOME'
+    | 'AT_DESK'
+    | 'GO_BREAK'
+    | 'QUEUED_BREAK'
+    | 'RESTING'
+    | 'CHATTING'
+    | 'CELEBRATING';
   idleTimer: number;
   breakBubble: string;
+  targetBreakId: BreakFacilityId | null;
+  breakSlotRole: 'PRIMARY' | 'QUEUE' | null;
+  stuckTimer: number;
+  repathCooldown: number;
 }
 
 export interface FloatingWorldLabel {
@@ -185,7 +257,7 @@ export interface SparkleBurst {
   ttl: number;
 }
 
-function roomToStation(room: RoomId): StationId {
+function roomToStation(room: RoomId): JobStationKey {
   switch (room) {
     case 'RECEPTION':
       return 'RECEPTION_DESK';
@@ -266,12 +338,23 @@ export class OfficeSimulationWorld {
   public treasuryPulse = 0;
   public cashBalance = 0;
   public digitalBalance = 0;
+  public equippedItems = new Set<string>();
+  public equipmentSpeedFactor = 1.0;
+  public companyLevel = 1;
+  public layout: OfficeTierLayout;
 
   private maxStaff = 5;
   private rngState = 1337;
+  private jobSlotClaims = new Map<string, { station: JobStationKey; slotIndex: number }>();
+  private breakReservations = new Map<
+    BreakFacilityId,
+    { primary: string | null; queue: string | null }
+  >();
 
-  constructor(initialMaxStaff = 5) {
+  constructor(initialMaxStaff = 5, initialCompanyLevel = 1) {
+    this.companyLevel = Math.max(1, initialCompanyLevel);
     this.maxStaff = Math.max(1, Math.min(STAFF_ROSTER.length, initialMaxStaff));
+    this.layout = buildOfficeTierLayout(this.companyLevel, this.maxStaff, this.equippedItems);
     for (let i = 0; i < this.maxStaff; i++) {
       this.agents.push(this.createAgent(STAFF_ROSTER[i], i));
     }
@@ -282,13 +365,20 @@ export class OfficeSimulationWorld {
     return this.rngState / 4294967296;
   }
 
+  private getWorkstationForAgent(agentIndex: number): WorkstationSpec {
+    return (
+      this.layout.workstations[agentIndex] ??
+      this.layout.workstations[this.layout.workstations.length - 1]
+    );
+  }
+
   private createAgent(profile: StaffProfile, index: number): AgentSnapshot {
-    const home = NODES[profile.homeStation];
+    const ws = this.getWorkstationForAgent(index);
     return {
       profile,
-      x: home.x,
-      z: home.z,
-      rotationY: 0,
+      x: ws.seatPos.x,
+      z: ws.seatPos.z,
+      rotationY: ws.facingY,
       animState: 'WORK',
       animPhase: index * 1.1,
       carriedItem: null,
@@ -300,21 +390,103 @@ export class OfficeSimulationWorld {
       idleMode: 'AT_DESK',
       idleTimer: 3.5 + index * 1.4,
       breakBubble: '☕',
+      targetBreakId: null,
+      breakSlotRole: null,
+      stuckTimer: 0,
+      repathCooldown: 0,
     };
+  }
+
+  private rebuildLayoutAndReseatIdle(): void {
+    const nextLayout = buildOfficeTierLayout(this.companyLevel, this.maxStaff, this.equippedItems);
+    this.layout = nextLayout;
+
+    for (let i = 0; i < this.agents.length; i++) {
+      const agent = this.agents[i];
+      if (!agent.activeJob && agent.idleMode === 'AT_DESK') {
+        const ws = this.getWorkstationForAgent(i);
+        agent.x = ws.seatPos.x;
+        agent.z = ws.seatPos.z;
+        agent.rotationY = ws.facingY;
+      }
+    }
+  }
+
+  private releaseAgentReservations(agent: AgentSnapshot): void {
+    this.jobSlotClaims.delete(agent.profile.id);
+    if (agent.targetBreakId) {
+      const res = this.breakReservations.get(agent.targetBreakId);
+      if (res) {
+        if (res.primary === agent.profile.id) res.primary = null;
+        if (res.queue === agent.profile.id) res.queue = null;
+      }
+      agent.targetBreakId = null;
+      agent.breakSlotRole = null;
+    }
+  }
+
+  private getBreakFacility(id: BreakFacilityId): BreakFacilitySpec | undefined {
+    return this.layout.breakFacilities.find((f) => f.id === id);
+  }
+
+  private getOrCreateBreakReservation(id: BreakFacilityId): {
+    primary: string | null;
+    queue: string | null;
+  } {
+    let res = this.breakReservations.get(id);
+    if (!res) {
+      res = { primary: null, queue: null };
+      this.breakReservations.set(id, res);
+    }
+    return res;
+  }
+
+  private claimJobSlot(agentId: string, station: JobStationKey): ActionSlot {
+    this.jobSlotClaims.delete(agentId);
+    const slots = this.layout.jobStationSlots[station];
+    const counts = new Array<number>(slots.length).fill(0);
+    for (const claim of this.jobSlotClaims.values()) {
+      if (claim.station === station && claim.slotIndex < counts.length) {
+        counts[claim.slotIndex] += 1;
+      }
+    }
+
+    let bestIndex = 0;
+    let bestCount = counts[0];
+    for (let i = 1; i < counts.length; i++) {
+      if (counts[i] < bestCount) {
+        bestCount = counts[i];
+        bestIndex = i;
+      }
+    }
+
+    this.jobSlotClaims.set(agentId, { station, slotIndex: bestIndex });
+    return slots[bestIndex];
   }
 
   setMaxStaff(nextMax: number): void {
     const clamped = Math.max(1, Math.min(STAFF_ROSTER.length, nextMax));
     if (clamped === this.maxStaff) return;
     this.maxStaff = clamped;
+    this.rebuildLayoutAndReseatIdle();
 
     if (this.agents.length < clamped) {
       for (let i = this.agents.length; i < clamped; i++) {
         this.agents.push(this.createAgent(STAFF_ROSTER[i], i));
       }
     } else if (this.agents.length > clamped) {
+      for (let i = clamped; i < this.agents.length; i++) {
+        this.releaseAgentReservations(this.agents[i]);
+      }
       this.agents = this.agents.slice(0, clamped);
     }
+  }
+
+  setCompanyLevel(level: number): void {
+    const nextLevel = Math.max(1, Math.round(level));
+    if (nextLevel === this.companyLevel) return;
+    this.companyLevel = nextLevel;
+    this.rebuildLayoutAndReseatIdle();
   }
 
   setBalances(cashBalance: number, digitalBalance: number): void {
@@ -324,6 +496,33 @@ export class OfficeSimulationWorld {
 
   setSpeedMultiplier(multiplier: 1 | 2): void {
     this.speedMultiplier = multiplier;
+  }
+
+  setModifiers(
+    effectiveMaxStaff: number,
+    speedFactor: number,
+    equippedIds: string[],
+    companyLevel?: number
+  ): void {
+    if (companyLevel !== undefined) {
+      this.companyLevel = Math.max(1, Math.round(companyLevel));
+    }
+    this.equipmentSpeedFactor = Math.max(1, speedFactor);
+    this.equippedItems = new Set(equippedIds);
+    const clamped = Math.max(1, Math.min(STAFF_ROSTER.length, effectiveMaxStaff));
+    this.maxStaff = clamped;
+    this.rebuildLayoutAndReseatIdle();
+
+    if (this.agents.length < clamped) {
+      for (let i = this.agents.length; i < clamped; i++) {
+        this.agents.push(this.createAgent(STAFF_ROSTER[i], i));
+      }
+    } else if (this.agents.length > clamped) {
+      for (let i = clamped; i < this.agents.length; i++) {
+        this.releaseAgentReservations(this.agents[i]);
+      }
+      this.agents = this.agents.slice(0, clamped);
+    }
   }
 
   enqueueJob(event: OfficeJobEvent): void {
@@ -359,8 +558,8 @@ export class OfficeSimulationWorld {
     this.treasuryPulse = 1.0;
   }
 
-  private emitCompletionEffects(event: OfficeJobEvent, station: StationId, finalRoom: RoomId): void {
-    const pos = NODES[station];
+  private emitCompletionEffects(event: OfficeJobEvent, station: JobStationKey, finalRoom: RoomId): void {
+    const pos = this.layout.nodes[station];
     this.floatingLabels.push({
       id: `lbl_${event.jobId}`,
       text: event.floatingText.text,
@@ -402,19 +601,28 @@ export class OfficeSimulationWorld {
       const stages = buildStagesFromEvent(event);
       const firstStage = stages[0];
 
-      // Preempt any idle/resting/chatting/celebrating state immediately
+      // Release any idle/break reservation before dispatching job
+      this.releaseAgentReservations(candidate);
       candidate.chatBubble = null;
       candidate.approvalProgress = null;
       candidate.carriedItem = null;
       candidate.carryStacks = 0;
       candidate.idleMode = 'AT_DESK';
+      candidate.stuckTimer = 0;
+
+      const targetSlot = this.claimJobSlot(candidate.profile.id, firstStage.station);
       candidate.activeJob = {
         event,
         stages,
         stageIndex: 0,
         inAction: false,
         actionTimer: 0,
-        waypoints: findWaypointPath({ x: candidate.x, z: candidate.z }, firstStage.station),
+        targetSlot,
+        waypoints: findPathToPoint(
+          { x: candidate.x, z: candidate.z },
+          targetSlot,
+          this.layout
+        ),
       };
     }
   }
@@ -426,7 +634,7 @@ export class OfficeSimulationWorld {
 
     for (const agent of this.agents) {
       if (agent.activeJob !== null) continue;
-      const targetPos = NODES[roomToStation(firstRoom)];
+      const targetPos = this.layout.nodes[roomToStation(firstRoom)];
       const dist = Math.hypot(agent.x - targetPos.x, agent.z - targetPos.z);
       const deptBonus = agent.profile.department === firstRoom ? -2.0 : 0;
       const score = dist + deptBonus;
@@ -441,16 +649,20 @@ export class OfficeSimulationWorld {
   skipAll(): void {
     const eventsToComplete: OfficeJobEvent[] = [];
 
-    for (const agent of this.agents) {
+    for (let i = 0; i < this.agents.length; i++) {
+      const agent = this.agents[i];
       if (agent.activeJob) {
         eventsToComplete.push(agent.activeJob.event);
+        this.releaseAgentReservations(agent);
         agent.activeJob = null;
         agent.carriedItem = null;
         agent.carryStacks = 0;
         agent.approvalProgress = null;
         agent.chatBubble = null;
+        agent.stuckTimer = 0;
         agent.idleMode = 'GO_HOME';
-        agent.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, agent.profile.homeStation);
+        const ws = this.getWorkstationForAgent(i);
+        agent.waypoints = findPathToPoint({ x: agent.x, z: agent.z }, ws.seatPos, this.layout);
       }
     }
 
@@ -466,7 +678,8 @@ export class OfficeSimulationWorld {
 
   step(rawDt: number): void {
     const dt = Math.min(0.08, Math.max(0, rawDt));
-    const simDt = dt * this.speedMultiplier;
+    const totalRate = this.speedMultiplier * this.equipmentSpeedFactor;
+    const simDt = dt * totalRate;
 
     this.dispatchJobs();
 
@@ -491,28 +704,85 @@ export class OfficeSimulationWorld {
     }
     this.sparkleBursts = this.sparkleBursts.filter((s) => s.age < s.ttl);
 
-    const walkSpeed = 2.45 * this.speedMultiplier;
+    const walkSpeed = 2.45 * this.speedMultiplier * this.equipmentSpeedFactor;
 
     for (let i = 0; i < this.agents.length; i++) {
       const agent = this.agents[i];
       agent.animPhase += simDt;
 
-      const neighbors: Vec2[] = [];
+      const neighbors: NeighborAgentInfo[] = [];
       for (let j = 0; j < this.agents.length; j++) {
-        if (i !== j) neighbors.push({ x: this.agents[j].x, z: this.agents[j].z });
+        if (i === j) continue;
+        const other = this.agents[j];
+        neighbors.push({
+          x: other.x,
+          z: other.z,
+          isMoving: other.animState === 'WALK' || other.animState === 'CARRY_WALK',
+          isSeated: other.activeJob === null && other.idleMode === 'AT_DESK',
+        });
       }
 
       if (agent.activeJob) {
-        this.stepAgentJob(agent, neighbors, walkSpeed, dt, simDt);
+        this.stepAgentJob(agent, i, neighbors, walkSpeed, dt, simDt);
       } else {
-        this.stepAgentIdle(agent, neighbors, walkSpeed, dt, simDt);
+        this.stepAgentIdle(agent, i, neighbors, walkSpeed, dt, simDt);
       }
     }
   }
 
+  private moveAgentToward(
+    agent: AgentSnapshot,
+    waypoints: Vec2[],
+    finalGoal: Vec2,
+    neighbors: readonly NeighborAgentInfo[],
+    speed: number,
+    dt: number
+  ): { x: number; z: number; rotationY: number; arrived: boolean } {
+    agent.repathCooldown = Math.max(0, agent.repathCooldown - dt);
+    const target = waypoints[0] ?? finalGoal;
+    const prevDist = Math.hypot(target.x - agent.x, target.z - agent.z);
+    const ignoreNeighbors = agent.stuckTimer > 0.75;
+
+    const move = advanceAgentPosition(
+      { x: agent.x, z: agent.z },
+      target,
+      ignoreNeighbors ? [] : neighbors,
+      speed,
+      dt,
+      this.layout
+    );
+
+    const nextDist = Math.hypot(target.x - move.x, target.z - move.z);
+    const progress = prevDist - nextDist;
+    const blockedByWall = segmentIntersectsAnyObstacle(
+      { x: move.x, z: move.z },
+      target,
+      this.layout.obstacles,
+      0.06
+    );
+
+    if (!move.arrived && (progress < speed * dt * 0.22 || blockedByWall)) {
+      agent.stuckTimer += blockedByWall ? dt * 1.6 : dt;
+    } else {
+      agent.stuckTimer = Math.max(0, agent.stuckTimer - dt * 2.0);
+    }
+
+    if (!move.arrived && agent.stuckTimer >= 0.32 && agent.repathCooldown <= 0) {
+      const fresh = findPathToPoint({ x: move.x, z: move.z }, finalGoal, this.layout);
+      waypoints.splice(0, waypoints.length, ...fresh);
+      agent.repathCooldown = 0.45;
+    }
+
+    agent.x = move.x;
+    agent.z = move.z;
+    agent.rotationY = move.rotationY;
+    return move;
+  }
+
   private stepAgentJob(
     agent: AgentSnapshot,
-    neighbors: Vec2[],
+    agentIndex: number,
+    neighbors: readonly NeighborAgentInfo[],
     walkSpeed: number,
     dt: number,
     simDt: number
@@ -521,18 +791,26 @@ export class OfficeSimulationWorld {
     const stage = job.stages[job.stageIndex];
 
     if (!job.inAction) {
-      const target = job.waypoints[0] ?? NODES[stage.station];
-      const move = advanceAgentPosition({ x: agent.x, z: agent.z }, target, neighbors, walkSpeed, dt);
-      agent.x = move.x;
-      agent.z = move.z;
-      agent.rotationY = move.rotationY;
+      const move = this.moveAgentToward(
+        agent,
+        job.waypoints,
+        job.targetSlot,
+        neighbors,
+        walkSpeed,
+        dt
+      );
       agent.animState = agent.carriedItem ? 'CARRY_WALK' : 'WALK';
 
       if (move.arrived) {
         if (job.waypoints.length > 1) {
           job.waypoints.shift();
+          agent.stuckTimer = 0;
         } else {
           job.waypoints = [];
+          agent.x = job.targetSlot.x;
+          agent.z = job.targetSlot.z;
+          agent.rotationY = job.targetSlot.facingY;
+          agent.stuckTimer = 0;
           job.inAction = true;
           job.actionTimer = 0;
           if (stage.phase === 'PICKUP' && stage.room === 'VAULT') {
@@ -545,7 +823,8 @@ export class OfficeSimulationWorld {
       return;
     }
 
-    // Performing station action
+    // Performing station action while strictly facing the station
+    agent.rotationY = job.targetSlot.facingY;
     job.actionTimer += simDt;
     const progress = Math.min(1, job.actionTimer / stage.durationSec);
 
@@ -553,7 +832,7 @@ export class OfficeSimulationWorld {
       agent.animState =
         stage.room === 'VAULT' || stage.room === 'TREASURY' ? 'WITHDRAW' : 'PICK_UP';
     } else if (stage.phase === 'APPROVE') {
-      agent.animState = 'WORK';
+      agent.animState = 'STAMP';
       agent.approvalProgress = progress;
     } else {
       agent.animState = 'DEPOSIT';
@@ -575,7 +854,9 @@ export class OfficeSimulationWorld {
       job.inAction = false;
       job.actionTimer = 0;
       const nextStage = job.stages[job.stageIndex];
-      job.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, nextStage.station);
+      const nextSlot = this.claimJobSlot(agent.profile.id, nextStage.station);
+      job.targetSlot = nextSlot;
+      job.waypoints = findPathToPoint({ x: agent.x, z: agent.z }, nextSlot, this.layout);
       return;
     }
 
@@ -583,10 +864,12 @@ export class OfficeSimulationWorld {
     const completedEvt = job.event;
     this.emitCompletionEffects(completedEvt, stage.station, stage.room);
 
+    this.jobSlotClaims.delete(agent.profile.id);
     agent.activeJob = null;
     agent.carriedItem = null;
     agent.carryStacks = 0;
     agent.approvalProgress = null;
+    agent.stuckTimer = 0;
 
     if (completedEvt.tier === 'LARGE') {
       agent.idleMode = 'CELEBRATING';
@@ -594,52 +877,193 @@ export class OfficeSimulationWorld {
       agent.chatBubble = '🎉';
       agent.idleTimer = 0.9;
     } else {
+      const ws = this.getWorkstationForAgent(agentIndex);
       agent.idleMode = 'GO_HOME';
-      agent.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, agent.profile.homeStation);
+      agent.waypoints = findPathToPoint({ x: agent.x, z: agent.z }, ws.seatPos, this.layout);
     }
+  }
+
+  private promoteToPrimaryIfFree(agent: AgentSnapshot): BreakFacilitySpec | null {
+    if (!agent.targetBreakId || agent.breakSlotRole !== 'QUEUE') return null;
+    const facility = this.getBreakFacility(agent.targetBreakId);
+    if (!facility) {
+      this.releaseAgentReservations(agent);
+      return null;
+    }
+    const res = this.getOrCreateBreakReservation(facility.id);
+    if (res.primary !== null) return null;
+
+    res.primary = agent.profile.id;
+    res.queue = null;
+    agent.breakSlotRole = 'PRIMARY';
+    return facility;
+  }
+
+  private tryReserveBreakFacility(agent: AgentSnapshot): {
+    facility: BreakFacilitySpec;
+    slot: ActionSlot;
+  } | null {
+    const facilities = this.layout.breakFacilities;
+    const completelyFree: BreakFacilitySpec[] = [];
+    const queueable: BreakFacilitySpec[] = [];
+
+    for (const f of facilities) {
+      const res = this.getOrCreateBreakReservation(f.id);
+      if (res.primary === null && res.queue === null) {
+        completelyFree.push(f);
+      } else if (res.primary !== null && res.queue === null) {
+        queueable.push(f);
+      }
+    }
+
+    if (completelyFree.length > 0) {
+      const chosen = completelyFree[Math.floor(this.nextRandom() * completelyFree.length)];
+      const res = this.getOrCreateBreakReservation(chosen.id);
+      res.primary = agent.profile.id;
+      agent.targetBreakId = chosen.id;
+      agent.breakSlotRole = 'PRIMARY';
+      return { facility: chosen, slot: chosen.primarySlot };
+    }
+
+    if (queueable.length > 0) {
+      const chosen = queueable[Math.floor(this.nextRandom() * queueable.length)];
+      const res = this.getOrCreateBreakReservation(chosen.id);
+      res.queue = agent.profile.id;
+      agent.targetBreakId = chosen.id;
+      agent.breakSlotRole = 'QUEUE';
+      return { facility: chosen, slot: chosen.queueSlot };
+    }
+
+    return null;
+  }
+
+  private sendAgentHome(agent: AgentSnapshot, agentIndex: number): void {
+    this.releaseAgentReservations(agent);
+    agent.chatBubble = null;
+    agent.stuckTimer = 0;
+    agent.idleMode = 'GO_HOME';
+    const ws = this.getWorkstationForAgent(agentIndex);
+    agent.waypoints = findPathToPoint({ x: agent.x, z: agent.z }, ws.seatPos, this.layout);
   }
 
   private stepAgentIdle(
     agent: AgentSnapshot,
-    neighbors: Vec2[],
+    agentIndex: number,
+    neighbors: readonly NeighborAgentInfo[],
     walkSpeed: number,
     dt: number,
     simDt: number
   ): void {
+    const ws = this.getWorkstationForAgent(agentIndex);
+
     if (agent.idleMode === 'CELEBRATING') {
       agent.animState = 'CELEBRATE';
       agent.idleTimer -= simDt;
       if (agent.idleTimer <= 0) {
-        agent.chatBubble = null;
-        agent.idleMode = 'GO_HOME';
-        agent.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, agent.profile.homeStation);
+        this.sendAgentHome(agent, agentIndex);
+      }
+      return;
+    }
+
+    if (agent.idleMode === 'QUEUED_BREAK') {
+      const promoted = this.promoteToPrimaryIfFree(agent);
+      if (promoted) {
+        agent.idleMode = 'GO_BREAK';
+        agent.stuckTimer = 0;
+        agent.waypoints = [{ x: promoted.primarySlot.x, z: promoted.primarySlot.z }];
+        return;
+      }
+
+      agent.animState = 'IDLE';
+      const facility = agent.targetBreakId ? this.getBreakFacility(agent.targetBreakId) : undefined;
+      if (facility) {
+        agent.rotationY = facility.queueSlot.facingY;
+      }
+      agent.idleTimer -= simDt;
+      if (agent.idleTimer <= 0 || !facility) {
+        this.sendAgentHome(agent, agentIndex);
       }
       return;
     }
 
     if (agent.idleMode === 'GO_HOME' || agent.idleMode === 'GO_BREAK') {
-      const target = agent.waypoints[0] ?? NODES[agent.profile.homeStation];
-      const move = advanceAgentPosition({ x: agent.x, z: agent.z }, target, neighbors, walkSpeed * 0.72, dt);
-      agent.x = move.x;
-      agent.z = move.z;
-      agent.rotationY = move.rotationY;
+      if (agent.idleMode === 'GO_BREAK') {
+        const promotedWhileWalking = this.promoteToPrimaryIfFree(agent);
+        if (promotedWhileWalking) {
+          agent.waypoints = findPathToPoint(
+            { x: agent.x, z: agent.z },
+            promotedWhileWalking.primarySlot,
+            this.layout
+          );
+          agent.stuckTimer = 0;
+        }
+      }
+
+      const fallbackTarget =
+        agent.idleMode === 'GO_HOME'
+          ? ws.seatPos
+          : (() => {
+              const f = agent.targetBreakId ? this.getBreakFacility(agent.targetBreakId) : undefined;
+              if (!f) return ws.seatPos;
+              return agent.breakSlotRole === 'QUEUE' ? f.queueSlot : f.primarySlot;
+            })();
+
+      const move = this.moveAgentToward(
+        agent,
+        agent.waypoints,
+        fallbackTarget,
+        neighbors,
+        walkSpeed * 0.72,
+        dt
+      );
       agent.animState = 'WALK';
 
       if (move.arrived) {
         if (agent.waypoints.length > 1) {
           agent.waypoints.shift();
+          agent.stuckTimer = 0;
         } else {
           agent.waypoints = [];
+          agent.stuckTimer = 0;
           if (agent.idleMode === 'GO_HOME') {
+            agent.x = ws.seatPos.x;
+            agent.z = ws.seatPos.z;
+            agent.rotationY = ws.facingY;
             agent.idleMode = 'AT_DESK';
             agent.animState = 'WORK';
-            agent.rotationY = Math.PI;
             agent.idleTimer = 5.0 + this.nextRandom() * 5.0;
           } else {
-            agent.idleMode = 'RESTING';
-            agent.animState = 'REST';
-            agent.chatBubble = agent.breakBubble;
-            agent.idleTimer = 2.6;
+            const facility = agent.targetBreakId
+              ? this.getBreakFacility(agent.targetBreakId)
+              : undefined;
+            if (!facility) {
+              this.sendAgentHome(agent, agentIndex);
+              return;
+            }
+            if (agent.breakSlotRole === 'QUEUE') {
+              const promotedAtArrival = this.promoteToPrimaryIfFree(agent);
+              if (promotedAtArrival) {
+                agent.waypoints = [
+                  { x: promotedAtArrival.primarySlot.x, z: promotedAtArrival.primarySlot.z },
+                ];
+                return;
+              }
+              agent.x = facility.queueSlot.x;
+              agent.z = facility.queueSlot.z;
+              agent.rotationY = facility.queueSlot.facingY;
+              agent.idleMode = 'QUEUED_BREAK';
+              agent.animState = 'IDLE';
+              agent.chatBubble = null;
+              agent.idleTimer = 4.5;
+            } else {
+              agent.x = facility.primarySlot.x;
+              agent.z = facility.primarySlot.z;
+              agent.rotationY = facility.primarySlot.facingY;
+              agent.idleMode = 'RESTING';
+              agent.animState = facility.actionAnim;
+              agent.chatBubble = facility.bubble;
+              agent.idleTimer = 2.6;
+            }
           }
         }
       }
@@ -647,34 +1071,51 @@ export class OfficeSimulationWorld {
     }
 
     if (agent.idleMode === 'RESTING' || agent.idleMode === 'CHATTING') {
-      agent.animState = agent.idleMode === 'RESTING' ? 'REST' : 'IDLE';
+      if (agent.idleMode === 'RESTING') {
+        const facility = agent.targetBreakId
+          ? this.getBreakFacility(agent.targetBreakId)
+          : undefined;
+        agent.animState = facility?.actionAnim ?? 'REST';
+        if (facility) agent.rotationY = facility.primarySlot.facingY;
+      } else {
+        agent.animState = 'IDLE';
+      }
       agent.idleTimer -= simDt;
       if (agent.idleTimer <= 0) {
-        agent.chatBubble = null;
-        agent.idleMode = 'GO_HOME';
-        agent.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, agent.profile.homeStation);
+        this.sendAgentHome(agent, agentIndex);
       }
       return;
     }
 
     // AT_DESK
+    agent.x = ws.seatPos.x;
+    agent.z = ws.seatPos.z;
+    agent.rotationY = ws.facingY;
     agent.animState = agent.idleTimer < 1.8 ? 'SIT' : 'WORK';
     agent.idleTimer -= simDt;
     if (agent.idleTimer <= 0) {
       const roll = this.nextRandom();
       if (roll < 0.28) {
-        const goPrinter = this.nextRandom() < 0.45;
-        const station: StationId = goPrinter ? 'PRINTER' : 'WATER_COOLER';
-        agent.breakBubble = goPrinter ? '🖨️' : '☕';
-        agent.idleMode = 'GO_BREAK';
-        agent.waypoints = findWaypointPath({ x: agent.x, z: agent.z }, station);
+        const reserved = this.tryReserveBreakFacility(agent);
+        if (reserved) {
+          agent.breakBubble = reserved.facility.bubble;
+          agent.idleMode = 'GO_BREAK';
+          agent.stuckTimer = 0;
+          agent.waypoints = findPathToPoint(
+            { x: agent.x, z: agent.z },
+            reserved.slot,
+            this.layout
+          );
+        } else {
+          agent.idleTimer = 5.0;
+        }
       } else if (roll < 0.45) {
         const nearby = this.agents.find(
           (other) =>
             other.profile.id !== agent.profile.id &&
             other.activeJob === null &&
             other.idleMode === 'AT_DESK' &&
-            Math.hypot(other.x - agent.x, other.z - agent.z) < 2.3
+            Math.hypot(other.x - agent.x, other.z - agent.z) < 2.6
         );
         if (nearby) {
           agent.idleMode = 'CHATTING';

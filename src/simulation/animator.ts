@@ -4,6 +4,7 @@ export type AnimState =
   | 'CARRY_WALK'
   | 'SIT'
   | 'WORK'
+  | 'STAMP'
   | 'PICK_UP'
   | 'DEPOSIT'
   | 'WITHDRAW'
@@ -83,7 +84,7 @@ export function sampleCharacterPose(
 
     case 'SIT':
       return {
-        rootY: -0.18,
+        rootY: -0.15,
         bodyTiltX: 0.04,
         bodyTiltZ: 0,
         headPitch: 0.08,
@@ -92,25 +93,42 @@ export function sampleCharacterPose(
         leftArmZ: 0.12,
         rightArmX: -0.65,
         rightArmZ: -0.12,
-        leftLegX: -1.25,
-        rightLegX: -1.25,
+        leftLegX: -1.32,
+        rightLegX: -1.32,
       };
 
     case 'WORK': {
       const typeL = Math.sin(t * 14) * 0.16;
       const typeR = Math.cos(t * 14) * 0.16;
       return {
-        rootY: -0.18,
-        bodyTiltX: 0.12,
+        rootY: -0.15,
+        bodyTiltX: 0.1,
         bodyTiltZ: 0,
-        headPitch: 0.18 + Math.sin(t * 2.5) * 0.04,
+        headPitch: 0.14 + Math.sin(t * 2.5) * 0.04,
         headYaw: Math.sin(t * 1.1) * 0.06,
-        leftArmX: -0.92 + typeL,
+        leftArmX: -0.94 + typeL,
         leftArmZ: -0.15,
-        rightArmX: -0.92 + typeR,
+        rightArmX: -0.94 + typeR,
         rightArmZ: 0.15,
-        leftLegX: -1.25,
-        rightLegX: -1.25,
+        leftLegX: -1.32,
+        rightLegX: -1.32,
+      };
+    }
+
+    case 'STAMP': {
+      const press = Math.max(0, Math.sin(t * 7.5));
+      return {
+        rootY: -0.015 * press,
+        bodyTiltX: 0.14 + 0.06 * press,
+        bodyTiltZ: 0,
+        headPitch: 0.22,
+        headYaw: Math.sin(t * 2.0) * 0.08,
+        leftArmX: -0.85,
+        leftArmZ: -0.14,
+        rightArmX: -1.05 + 0.38 * press,
+        rightArmZ: 0.12,
+        leftLegX: 0.04,
+        rightLegX: -0.04,
       };
     }
 

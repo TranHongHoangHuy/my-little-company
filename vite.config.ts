@@ -13,6 +13,16 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'three-engine': ['three', '@react-three/fiber'],
+        },
+      },
+    },
+  },
   test: {
     globals: true,
     environment: 'node',

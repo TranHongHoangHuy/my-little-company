@@ -3,6 +3,7 @@ import { useAppStore, type AppTab } from '../../store/useAppStore';
 
 export function BottomNav() {
   const activeTab = useAppStore((s) => s.activeTab);
+  const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const openQuickAdd = useAppStore((s) => s.openQuickAdd);
 
@@ -12,7 +13,7 @@ export function BottomNav() {
 
   return (
     <nav
-      className="z-20 shrink-0 border-t border-slate-200/80 bg-white/95 px-2 pt-1.5 backdrop-blur-md"
+      className="z-20 shrink-0 border-t border-slate-200/80 bg-white/95 px-2 pt-1.5 shadow-[0_-4px_16px_rgba(15,23,42,0.05)] backdrop-blur-md"
       style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}
     >
       <div className="mx-auto grid max-w-md grid-cols-5 items-end">
@@ -34,15 +35,16 @@ export function BottomNav() {
             type="button"
             onClick={() => openQuickAdd(null)}
             aria-label="Thêm giao dịch"
-            className="-mt-6 flex h-14 w-14 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg shadow-slate-900/25 ring-4 ring-white transition active:scale-95"
+            className="-mt-6 flex h-14 w-14 items-center justify-center rounded-full border-b-4 border-teal-700 bg-gradient-to-br from-emerald-500 via-teal-500 to-blue-600 text-white shadow-lg shadow-teal-600/35 ring-4 ring-white transition active:translate-y-0.5 active:scale-95"
           >
-            <Plus className="h-7 w-7 stroke-[2.5]" />
+            <Plus className="h-7 w-7 stroke-[2.75]" />
           </button>
         </div>
 
         <NavButton
           label="Cửa hàng"
           active={activeTab === 'SHOP'}
+          badge={claimableQuestCount > 0}
           icon={<Store className="h-5 w-5" />}
           onClick={() => handleTabClick('SHOP')}
         />
@@ -60,20 +62,28 @@ export function BottomNav() {
 interface NavButtonProps {
   label: string;
   active: boolean;
+  badge?: boolean;
   icon: React.ReactNode;
   onClick: () => void;
 }
 
-function NavButton({ label, active, icon, onClick }: NavButtonProps) {
+function NavButton({ label, active, badge = false, icon, onClick }: NavButtonProps) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[11px] font-medium transition active:scale-95 ${
-        active ? 'text-slate-900 font-semibold' : 'text-slate-400'
+      className={`relative mx-0.5 flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[11px] font-medium transition active:scale-95 ${
+        active
+          ? 'bg-blue-50 font-bold text-blue-700 ring-1 ring-blue-100'
+          : 'text-slate-500'
       }`}
     >
-      <div className={active ? 'text-transfer' : 'text-slate-400'}>{icon}</div>
+      <div className={`relative ${active ? 'text-blue-600' : 'text-slate-400'}`}>
+        {icon}
+        {badge && (
+          <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
+        )}
+      </div>
       <span>{label}</span>
     </button>
   );

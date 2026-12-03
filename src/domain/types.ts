@@ -142,3 +142,45 @@ export interface OfficeJobEvent {
   };
   createdAt: number;
 }
+
+export type ShopCategory = 'DECOR' | 'UPGRADE' | 'UNIFORM' | 'STAFF';
+
+export interface ShopCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  category: ShopCategory;
+  cost: number;
+  requiredLevel: number;
+  speedBonus: number;
+  staffBonus: number;
+}
+
+export interface ShopItemView extends ShopCatalogItem {
+  owned: boolean;
+  equipped: boolean;
+  unlockedByLevel: boolean;
+}
+
+export interface OfficeModifiers {
+  equippedItemIds: string[];
+  effectiveMaxStaff: number;
+  equipmentSpeedFactor: number;
+}
+
+export type QuestFrequency = 'DAILY' | 'WEEKLY';
+
+export interface QuestItemView {
+  key: string;
+  frequency: QuestFrequency;
+  title: string;
+  description: string;
+  periodKey: string;
+  progress: number;
+  target: number;
+  rewardXp: number;
+  rewardCoins: number;
+  completed: boolean;
+  claimed: boolean;
+  claimable: boolean;
+}

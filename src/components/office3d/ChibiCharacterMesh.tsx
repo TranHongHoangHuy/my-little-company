@@ -6,11 +6,12 @@ import type { AgentSnapshot } from '../../simulation/officeWorld';
 
 interface ChibiCharacterMeshProps {
   agent: AgentSnapshot;
+  uniformExec?: boolean;
 }
 
 const CASH_INDICES = [0, 1, 2, 3, 4, 5];
 
-export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
+export function ChibiCharacterMesh({ agent, uniformExec = false }: ChibiCharacterMeshProps) {
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -90,7 +91,11 @@ export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
   });
 
   const { profile } = agent;
-  const bottomColor = profile.isFemale ? '#1E293B' : '#475569';
+  const bottomColor = uniformExec ? '#0F172A' : profile.bottomColor;
+  const vestColor = uniformExec ? '#1E3A8A' : profile.vestColor;
+  const sleeveColor = uniformExec ? '#1E3A8A' : profile.shirtColor;
+  const tieColor = uniformExec ? '#E11D48' : profile.tieColor;
+  const badgeRibbonColor = uniformExec ? '#F59E0B' : '#2563EB';
 
   return (
     <group ref={rootRef} position={[agent.x, 0.05, agent.z]}>
@@ -136,27 +141,41 @@ export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
           </mesh>
         )}
 
-        {/* Shirt Torso */}
+        {/* Blazer / Vest Torso */}
         <mesh position={[0, 0.6, 0]}>
-          <capsuleGeometry args={[0.18, 0.2, 6, 12]} />
-          <meshStandardMaterial color={profile.shirtColor} roughness={0.7} />
+          <capsuleGeometry args={[0.185, 0.2, 6, 12]} />
+          <meshStandardMaterial color={vestColor} roughness={0.68} />
         </mesh>
 
-        {/* Blue Lanyard & White ID Badge (matching character concept sheets) */}
-        <mesh position={[0, 0.68, 0.14]} rotation={[0.25, 0, 0]}>
-          <boxGeometry args={[0.06, 0.14, 0.02]} />
-          <meshStandardMaterial color="#2563EB" />
+        {/* Crisp White Shirt V-Collar & Colorful Tie */}
+        <mesh position={[-0.06, 0.77, 0.13]} rotation={[0.25, 0.2, -0.35]}>
+          <boxGeometry args={[0.09, 0.07, 0.04]} />
+          <meshStandardMaterial color="#FFFFFF" />
         </mesh>
-        <mesh position={[0, 0.56, 0.185]}>
-          <boxGeometry args={[0.09, 0.12, 0.02]} />
+        <mesh position={[0.06, 0.77, 0.13]} rotation={[0.25, -0.2, 0.35]}>
+          <boxGeometry args={[0.09, 0.07, 0.04]} />
+          <meshStandardMaterial color="#FFFFFF" />
+        </mesh>
+        <mesh position={[0, 0.68, 0.17]}>
+          <boxGeometry args={[0.055, 0.18, 0.03]} />
+          <meshStandardMaterial color={tieColor} />
+        </mesh>
+
+        {/* Blue/Gold Lanyard & White ID Badge */}
+        <mesh position={[0.08, 0.69, 0.14]} rotation={[0.25, 0, -0.2]}>
+          <boxGeometry args={[0.045, 0.14, 0.02]} />
+          <meshStandardMaterial color={badgeRibbonColor} />
+        </mesh>
+        <mesh position={[0.09, 0.56, 0.185]}>
+          <boxGeometry args={[0.085, 0.11, 0.025]} />
           <meshStandardMaterial color="#FFFFFF" />
         </mesh>
 
-        {/* Left & Right Arms */}
+        {/* Left & Right Rolled Shirt Sleeves */}
         <group ref={leftArmRef} position={[-0.22, 0.72, 0]}>
           <mesh position={[0, -0.13, 0]}>
-            <capsuleGeometry args={[0.052, 0.16, 4, 8]} />
-            <meshStandardMaterial color={profile.shirtColor} />
+            <capsuleGeometry args={[0.054, 0.16, 4, 8]} />
+            <meshStandardMaterial color={sleeveColor} roughness={0.7} />
           </mesh>
           <mesh position={[0, -0.24, 0]}>
             <sphereGeometry args={[0.055, 8, 8]} />
@@ -165,8 +184,8 @@ export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
         </group>
         <group ref={rightArmRef} position={[0.22, 0.72, 0]}>
           <mesh position={[0, -0.13, 0]}>
-            <capsuleGeometry args={[0.052, 0.16, 4, 8]} />
-            <meshStandardMaterial color={profile.shirtColor} />
+            <capsuleGeometry args={[0.054, 0.16, 4, 8]} />
+            <meshStandardMaterial color={sleeveColor} roughness={0.7} />
           </mesh>
           <mesh position={[0, -0.24, 0]}>
             <sphereGeometry args={[0.055, 8, 8]} />
@@ -207,11 +226,11 @@ export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
           <group ref={suitcaseRef} visible={false}>
             <mesh position={[0, 0.08, 0]}>
               <boxGeometry args={[0.36, 0.22, 0.14]} />
-              <meshStandardMaterial color="#065F46" metalness={0.3} roughness={0.4} />
+              <meshStandardMaterial color="#059669" roughness={0.4} metalness={0.08} />
             </mesh>
             <mesh position={[0, 0.21, 0]}>
               <boxGeometry args={[0.14, 0.04, 0.04]} />
-              <meshStandardMaterial color="#F59E0B" metalness={0.6} />
+              <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.2} />
             </mesh>
           </group>
         </group>
@@ -224,50 +243,106 @@ export function ChibiCharacterMesh({ agent }: ChibiCharacterMeshProps) {
             <meshStandardMaterial color="#FDE2C8" roughness={0.75} />
           </mesh>
 
+          {/* Chibi Side Ears */}
+          <mesh position={[-0.27, -0.02, 0]}>
+            <sphereGeometry args={[0.06, 8, 8]} />
+            <meshStandardMaterial color="#FCD5B5" roughness={0.75} />
+          </mesh>
+          <mesh position={[0.27, -0.02, 0]}>
+            <sphereGeometry args={[0.06, 8, 8]} />
+            <meshStandardMaterial color="#FCD5B5" roughness={0.75} />
+          </mesh>
+
           {/* Eyes + Specular Dots */}
           <mesh position={[-0.095, -0.01, 0.25]}>
-            <sphereGeometry args={[0.036, 8, 8]} />
+            <sphereGeometry args={[0.038, 8, 8]} />
             <meshStandardMaterial color="#1E1B18" roughness={0.2} />
           </mesh>
           <mesh position={[0.095, -0.01, 0.25]}>
-            <sphereGeometry args={[0.036, 8, 8]} />
+            <sphereGeometry args={[0.038, 8, 8]} />
             <meshStandardMaterial color="#1E1B18" roughness={0.2} />
           </mesh>
-          <mesh position={[-0.085, 0.005, 0.278]}>
-            <sphereGeometry args={[0.012, 6, 6]} />
+          <mesh position={[-0.084, 0.006, 0.28]}>
+            <sphereGeometry args={[0.013, 6, 6]} />
             <meshBasicMaterial color="#FFFFFF" />
           </mesh>
-          <mesh position={[0.105, 0.005, 0.278]}>
-            <sphereGeometry args={[0.012, 6, 6]} />
+          <mesh position={[0.106, 0.006, 0.28]}>
+            <sphereGeometry args={[0.013, 6, 6]} />
             <meshBasicMaterial color="#FFFFFF" />
+          </mesh>
+
+          {/* Expressive Eyebrows & Smile */}
+          <mesh position={[-0.095, 0.06, 0.255]} rotation={[0, 0, 0.08]}>
+            <boxGeometry args={[0.07, 0.018, 0.02]} />
+            <meshStandardMaterial color={profile.hairColor} />
+          </mesh>
+          <mesh position={[0.095, 0.06, 0.255]} rotation={[0, 0, -0.08]}>
+            <boxGeometry args={[0.07, 0.018, 0.02]} />
+            <meshStandardMaterial color={profile.hairColor} />
+          </mesh>
+          <mesh position={[0, -0.095, 0.262]}>
+            <boxGeometry args={[0.065, 0.018, 0.015]} />
+            <meshBasicMaterial color="#E11D48" />
           </mesh>
 
           {/* Warm Blush Cheeks */}
           <mesh position={[-0.16, -0.06, 0.21]}>
-            <sphereGeometry args={[0.035, 8, 8]} />
-            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.65} />
+            <sphereGeometry args={[0.038, 8, 8]} />
+            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.72} />
           </mesh>
           <mesh position={[0.16, -0.06, 0.21]}>
-            <sphereGeometry args={[0.035, 8, 8]} />
-            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.65} />
+            <sphereGeometry args={[0.038, 8, 8]} />
+            <meshBasicMaterial color="#FDA4AF" transparent opacity={0.72} />
           </mesh>
 
-          {/* Optional Glasses (matching concept sheet) */}
+          {/* Solid Thick Glasses Frames */}
           {profile.hasGlasses && (
-            <group position={[0, -0.01, 0.27]}>
-              <mesh position={[-0.095, 0, 0]}>
-                <boxGeometry args={[0.12, 0.08, 0.015]} />
-                <meshBasicMaterial color="#1E293B" wireframe />
-              </mesh>
-              <mesh position={[0.095, 0, 0]}>
-                <boxGeometry args={[0.12, 0.08, 0.015]} />
-                <meshBasicMaterial color="#1E293B" wireframe />
-              </mesh>
-              <mesh position={[0, 0.015, 0]}>
-                <boxGeometry args={[0.06, 0.016, 0.015]} />
-                <meshBasicMaterial color="#1E293B" />
+            <group position={[0, -0.01, 0.275]}>
+              {[-0.095, 0.095].map((gx, idx) => (
+                <group key={idx} position={[gx, 0, 0]}>
+                  <mesh position={[0, 0.04, 0]}>
+                    <boxGeometry args={[0.115, 0.016, 0.018]} />
+                    <meshBasicMaterial color="#0F172A" />
+                  </mesh>
+                  <mesh position={[0, -0.04, 0]}>
+                    <boxGeometry args={[0.115, 0.016, 0.018]} />
+                    <meshBasicMaterial color="#0F172A" />
+                  </mesh>
+                  <mesh position={[-0.052, 0, 0]}>
+                    <boxGeometry args={[0.016, 0.085, 0.018]} />
+                    <meshBasicMaterial color="#0F172A" />
+                  </mesh>
+                  <mesh position={[0.052, 0, 0]}>
+                    <boxGeometry args={[0.016, 0.085, 0.018]} />
+                    <meshBasicMaterial color="#0F172A" />
+                  </mesh>
+                </group>
+              ))}
+              <mesh position={[0, 0.012, 0]}>
+                <boxGeometry args={[0.06, 0.018, 0.018]} />
+                <meshBasicMaterial color="#0F172A" />
               </mesh>
             </group>
+          )}
+
+          {/* Optional Accessory: Headset or Hairclip */}
+          {profile.accessory === 'headset' && (
+            <group>
+              <mesh position={[0.285, 0, 0.02]}>
+                <sphereGeometry args={[0.065, 8, 8]} />
+                <meshStandardMaterial color="#1E293B" />
+              </mesh>
+              <mesh position={[0.23, -0.06, 0.14]} rotation={[0, -0.4, 0]}>
+                <boxGeometry args={[0.02, 0.02, 0.18]} />
+                <meshStandardMaterial color="#334155" />
+              </mesh>
+            </group>
+          )}
+          {profile.accessory === 'hairclip' && (
+            <mesh position={[0.16, 0.14, 0.21]} rotation={[0, 0.3, -0.35]}>
+              <boxGeometry args={[0.09, 0.032, 0.03]} />
+              <meshStandardMaterial color="#F59E0B" emissive="#D97706" emissiveIntensity={0.25} />
+            </mesh>
           )}
 
           {/* Hair Style */}

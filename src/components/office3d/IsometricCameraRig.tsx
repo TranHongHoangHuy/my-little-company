@@ -16,9 +16,10 @@ const ISO_OFFSET = 14;
 
 export function IsometricCameraRig({ targetRef }: IsometricCameraRigProps) {
   const { camera } = useThree();
-  const smoothTarget = useRef({ x: 0, z: 0.4, zoom: 28 });
+  const smoothTarget = useRef({ ...targetRef.current });
 
   useEffect(() => {
+    smoothTarget.current = { ...targetRef.current };
     const ortho = camera as THREE.OrthographicCamera;
     ortho.zoom = targetRef.current.zoom;
     ortho.position.set(

@@ -1,7 +1,8 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, FastForward, SkipForward, Sparkles } from 'lucide-react';
+import { Crosshair, FastForward, Gift, SkipForward, Sparkles } from 'lucide-react';
 import * as THREE from 'three';
+import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
   OfficeSimulationWorld,
   type SparkleBurst,
@@ -22,7 +23,15 @@ interface OverlayBadge {
   tone: 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'BUBBLE';
 }
 
-const DEFAULT_CAMERA: CameraTargetState = { x: 0, z: 0.4, zoom: 28 };
+function getCameraPresetForTier(tier: OfficeExpansionTier): {
+  zoom: number;
+  panMaxX: number;
+  panMaxZ: number;
+} {
+  if (tier === 3) return { zoom: 19.5, panMaxX: 7.8, panMaxZ: 7.8 };
+  if (tier === 2) return { zoom: 22.5, panMaxX: 6.5, panMaxZ: 6.8 };
+  return { zoom: 27, panMaxX: 5.0, panMaxZ: 5.5 };
+}
 
 class WebGlErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -87,11 +96,12 @@ function SceneController({
   world,
   paused,
   batterySaver,
+  uniformExec,
   cameraTargetRef,
   overlayElRefs,
   onOverlayListChange,
   onJobCountChange,
-}: SceneControllerProps) {
+}: SceneControllerProps & { uniformExec: boolean }) {
   const { camera, size } = useThree();
   const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
   const lastOverlayKeyRef = useRef('');
@@ -160,15 +170,20 @@ function SceneController({
 
   return (
     <>
-      <ambientLight intensity={0.88} />
-      <hemisphereLight args={['#FFFDF7', '#CBD5E1', 0.62]} />
-      <directionalLight position={[10, 18, 12]} intensity={0.95} color="#FFFBEB" />
+      <ambientLight intensity={0.45} color="#FFFDF9" />
+      <hemisphereLight args={['#E0F2FE', '#92400E', 0.3]} />
+      <directionalLight position={[6, 22, 15]} intensity={1.35} color="#FFF7ED" />
+      <directionalLight position={[-14, 10, 4]} intensity={0.38} color="#BAE6FD" />
 
       <IsometricCameraRig targetRef={cameraTargetRef} />
-      <OfficeRoomsMesh world={world} />
+      <OfficeRoomsMesh world={world} layout={world.layout} />
 
       {world.agents.map((agent) => (
-        <ChibiCharacterMesh key={agent.profile.id} agent={agent} />
+        <ChibiCharacterMesh
+          key={agent.profile.id}
+          agent={agent}
+          uniformExec={uniformExec}
+        />
       ))}
 
       <SparkleBurstsMesh bursts={burstsSnapshot} />
@@ -179,18 +194,31 @@ function SceneController({
 export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const totalSummary = useAppStore((s) => s.totalSummary);
   const companyState = useAppStore((s) => s.companyState);
+  const officeModifiers = useAppStore((s) => s.officeModifiers);
+  const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
+  const openQuestsTab = useAppStore((s) => s.openQuestsTab);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
 
+  const companyLevel = companyState?.level ?? 1;
+  const initialTier = resolveOfficeTier(companyLevel, officeModifiers.effectiveMaxStaff);
+
   const worldRef = useRef<OfficeSimulationWorld | null>(null);
   if (!worldRef.current) {
-    worldRef.current = new OfficeSimulationWorld(companyState?.maxStaff ?? 5);
+    worldRef.current = new OfficeSimulationWorld(officeModifiers.effectiveMaxStaff, companyLevel);
   }
   const world = worldRef.current;
 
-  const cameraTargetRef = useRef<CameraTargetState>({ ...DEFAULT_CAMERA });
+  const initialPreset = getCameraPresetForTier(initialTier);
+  const cameraTargetRef = useRef<CameraTargetState>({
+    x: 0,
+    z: 0.4,
+    zoom: initialPreset.zoom,
+  });
+  const prevTierRef = useRef<OfficeExpansionTier>(world.layout.tier);
+  const [, setWorldRevision] = useState(0);
   const overlayElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [overlayItems, setOverlayItems] = useState<OverlayBadge[]>([]);
   const [jobCount, setJobCount] = useState(0);
@@ -204,10 +232,18 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   }, [world, totalSummary.cashBalance, totalSummary.digitalBalance]);
 
   useEffect(() => {
-    if (companyState) {
-      world.setMaxStaff(companyState.maxStaff);
+    world.setModifiers(
+      officeModifiers.effectiveMaxStaff,
+      officeModifiers.equipmentSpeedFactor,
+      officeModifiers.equippedItemIds,
+      companyLevel
+    );
+    if (world.layout.tier !== prevTierRef.current) {
+      prevTierRef.current = world.layout.tier;
+      cameraTargetRef.current.zoom = getCameraPresetForTier(world.layout.tier).zoom;
     }
-  }, [world, companyState]);
+    setWorldRevision((v) => v + 1);
+  }, [world, officeModifiers, companyLevel]);
 
   useEffect(() => {
     world.setSpeedMultiplier(simSpeed === '2x' ? 2 : 1);
@@ -238,11 +274,12 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     if (pointersRef.current.size === 1) {
       const dx = nextPt.x - prev.x;
       const dy = nextPt.y - prev.y;
-      const panScale = 0.72 / Math.max(18, cameraTargetRef.current.zoom);
+      const panBounds = getCameraPresetForTier(world.layout.tier);
+      const panScale = 0.72 / Math.max(14, cameraTargetRef.current.zoom);
       const nextX = cameraTargetRef.current.x - (dx + dy) * panScale;
       const nextZ = cameraTargetRef.current.z + (dx - dy) * panScale;
-      cameraTargetRef.current.x = Math.min(4.5, Math.max(-4.5, nextX));
-      cameraTargetRef.current.z = Math.min(5.5, Math.max(-5.5, nextZ));
+      cameraTargetRef.current.x = Math.min(panBounds.panMaxX, Math.max(-panBounds.panMaxX, nextX));
+      cameraTargetRef.current.z = Math.min(panBounds.panMaxZ, Math.max(-panBounds.panMaxZ, nextZ));
     } else if (pointersRef.current.size === 2 && pinchDistRef.current !== null) {
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -250,7 +287,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       pinchDistRef.current = dist;
       cameraTargetRef.current.zoom = Math.min(
         56,
-        Math.max(20, cameraTargetRef.current.zoom + delta * 0.08)
+        Math.max(14, cameraTargetRef.current.zoom + delta * 0.08)
       );
     }
   };
@@ -265,7 +302,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     cameraTargetRef.current.zoom = Math.min(
       56,
-      Math.max(20, cameraTargetRef.current.zoom - e.deltaY * 0.025)
+      Math.max(14, cameraTargetRef.current.zoom - e.deltaY * 0.025)
     );
   };
 
@@ -275,14 +312,20 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   };
 
   const handleResetView = () => {
-    cameraTargetRef.current = { ...DEFAULT_CAMERA };
+    cameraTargetRef.current = {
+      x: 0,
+      z: 0.4,
+      zoom: getCameraPresetForTier(world.layout.tier).zoom,
+    };
   };
 
   const stopTouch = (e: React.PointerEvent) => e.stopPropagation();
 
   return (
     <section
-      className={`relative flex-1 overflow-hidden ${visible ? 'block' : 'hidden'}`}
+      className={`relative flex-1 overflow-hidden bg-gradient-to-b from-sky-200 via-blue-50 to-amber-50/90 ${
+        visible ? 'block' : 'hidden'
+      }`}
       style={{ touchAction: 'none' }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -304,17 +347,18 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       >
         <Canvas
           orthographic
+          flat
           shadows={false}
           dpr={[1, 1.75]}
           camera={{ position: [14, 14, 14], zoom: 28, near: 0.1, far: 100 }}
-          gl={{ antialias: true, powerPreference: 'default' }}
+          gl={{ antialias: true, alpha: true, powerPreference: 'default' }}
           className="h-full w-full"
         >
-          <color attach="background" args={['#EEF2F7']} />
           <SceneController
             world={world}
             paused={paused}
             batterySaver={batterySaver}
+            uniformExec={officeModifiers.equippedItemIds.includes('item_uniform_exec')}
             cameraTargetRef={cameraTargetRef}
             overlayElRefs={overlayElRefs}
             onOverlayListChange={setOverlayItems}
@@ -352,15 +396,15 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       {/* Top-Left Company Status Pill */}
       <div
         onPointerDown={stopTouch}
-        className="pointer-events-auto absolute left-3 top-1.5 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-sm"
+        className="pointer-events-auto absolute left-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border-b-2 border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
       >
         <Sparkles className="h-3.5 w-3.5 text-amber-500" />
         <span>{companyState?.levelTitle ?? 'Small Office'}</span>
         <span className="text-slate-300">•</span>
-        <span>{companyState?.maxStaff ?? 5} NV</span>
+        <span className="text-blue-700">{officeModifiers.effectiveMaxStaff} NV</span>
       </div>
 
-      {/* Right-Side Simulation Controls (Touch-Isolated) */}
+      {/* Right-Side Simulation & Quest Controls (Touch-Isolated) */}
       <div
         onPointerDown={stopTouch}
         className="pointer-events-auto absolute right-3 top-1.5 flex flex-col items-end gap-1.5"
@@ -368,8 +412,21 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            onClick={() => void openQuestsTab()}
+            aria-label="Mở nhiệm vụ"
+            className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-amber-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-amber-100 active:scale-95"
+          >
+            <Gift className="h-3.5 w-3.5 text-amber-500" />
+            <span>Nhiệm vụ</span>
+            {claimableQuestCount > 0 && (
+              <span className="h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSimSpeed(simSpeed === '1x' ? '2x' : '1x')}
-            className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-slate-200 active:scale-95"
+            className="inline-flex items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-blue-100 active:scale-95"
           >
             <FastForward className="h-3.5 w-3.5 text-transfer" />
             <span>{simSpeed}</span>
@@ -379,7 +436,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             type="button"
             onClick={handleResetView}
             aria-label="Căn giữa văn phòng"
-            className="inline-flex items-center justify-center rounded-full bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-200 active:scale-95"
+            className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
           >
             <Crosshair className="h-3.5 w-3.5" />
           </button>
@@ -389,7 +446,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           <button
             type="button"
             onClick={handleSkip}
-            className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
+            className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
           >
             <SkipForward className="h-3.5 w-3.5" />
             <span>Skip ({jobCount})</span>

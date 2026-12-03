@@ -1,24 +1,64 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import { soundManager } from './audio/soundManager';
 import { BottomNav } from './components/hud/BottomNav';
 import { TopHud } from './components/hud/TopHud';
 import { HistoryScreen } from './components/history/HistoryScreen';
-import { Office3DStage } from './components/office3d/Office3DStage';
 import { QuickAddSheet } from './components/quick-add/QuickAddSheet';
 import { ReportsScreen } from './components/reports/ReportsScreen';
+import { PinLockScreen } from './components/security/PinLockScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
-import { ShopPreviewScreen } from './components/shop/ShopPreviewScreen';
+import { ShopAndQuestsScreen } from './components/shop/ShopAndQuestsScreen';
 import { useAppStore } from './store/useAppStore';
+
+const Office3DStage = lazy(() =>
+  import('./components/office3d/Office3DStage').then((m) => ({
+    default: m.Office3DStage,
+  }))
+);
+
+const BACKGROUND_LOCK_MS = 30_000;
 
 export function App() {
   const isReady = useAppStore((s) => s.isReady);
   const initError = useAppStore((s) => s.initError);
+  const isLocked = useAppStore((s) => s.isLocked);
   const activeTab = useAppStore((s) => s.activeTab);
   const quickAddOpen = useAppStore((s) => s.quickAddOpen);
   const initApp = useAppStore((s) => s.initApp);
+  const lockApp = useAppStore((s) => s.lockApp);
+
+  const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     void initApp();
   }, [initApp]);
+
+  // Unlock offline WebAudio on first user gesture
+  useEffect(() => {
+    const handleUnlock = () => {
+      soundManager.unlock();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    return () => window.removeEventListener('pointerdown', handleUnlock);
+  }, []);
+
+  // Pause BGM & auto-lock PIN after >30s backgrounding
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        soundManager.setAppHidden(true);
+        hiddenAtRef.current = Date.now();
+      } else {
+        soundManager.setAppHidden(false);
+        if (hiddenAtRef.current !== null && Date.now() - hiddenAtRef.current > BACKGROUND_LOCK_MS) {
+          lockApp();
+        }
+        hiddenAtRef.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [lockApp]);
 
   if (initError) {
     return (
@@ -42,18 +82,36 @@ export function App() {
     );
   }
 
+  if (isLocked) {
+    return <PinLockScreen />;
+  }
+
   return (
-    <main className="mx-auto flex h-full w-full max-w-md flex-col bg-slate-100/80">
+    <main className="mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
       <TopHud />
 
-      <Office3DStage
-        visible={activeTab === 'OFFICE'}
-        paused={activeTab !== 'OFFICE' || quickAddOpen}
-      />
+      <Suspense
+        fallback={
+          <div
+            className={`flex flex-1 items-center justify-center bg-slate-100 ${
+              activeTab === 'OFFICE' ? 'flex' : 'hidden'
+            }`}
+          >
+            <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
+              <p className="text-xs font-bold text-slate-800">Đang dựng văn phòng 3D...</p>
+            </div>
+          </div>
+        }
+      >
+        <Office3DStage
+          visible={activeTab === 'OFFICE'}
+          paused={activeTab !== 'OFFICE' || quickAddOpen}
+        />
+      </Suspense>
 
       {activeTab === 'HISTORY' && <HistoryScreen />}
       {activeTab === 'REPORTS' && <ReportsScreen />}
-      {activeTab === 'SHOP' && <ShopPreviewScreen />}
+      {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
       {activeTab === 'SETTINGS' && <SettingsScreen />}
 
       <BottomNav />

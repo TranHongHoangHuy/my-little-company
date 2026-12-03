@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react';
+import { Delete, Lock } from 'lucide-react';
+import { soundManager } from '../../audio/soundManager';
+import { useAppStore } from '../../store/useAppStore';
+
+export function PinLockScreen() {
+  const pinLength = useAppStore((s) => s.pinLength);
+  const verifyAndUnlockPin = useAppStore((s) => s.verifyAndUnlockPin);
+
+  const [entered, setEntered] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+  const [remainingSec, setRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (!lockedUntil) {
+      setRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.ceil((lockedUntil - Date.now()) / 1000);
+      if (diff <= 0) {
+        setLockedUntil(null);
+        setRemainingSec(0);
+        setAttempts(0);
+        setErrorMsg(null);
+      } else {
+        setRemainingSec(diff);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [lockedUntil]);
+
+  const handleDigit = async (digit: string) => {
+    if (lockedUntil && Date.now() < lockedUntil) return;
+    soundManager.playTap();
+    setErrorMsg(null);
+    const next = entered + digit;
+    if (next.length > pinLength) return;
+    setEntered(next);
+
+    if (next.length === pinLength) {
+      const ok = await verifyAndUnlockPin(next);
+      if (!ok) {
+        const nextAttempts = attempts + 1;
+        setAttempts(nextAttempts);
+        setEntered('');
+        if (nextAttempts >= 5) {
+          setLockedUntil(Date.now() + 15_000);
+          setErrorMsg('Nhập sai quá 5 lần. Vui lòng đợi 15 giây.');
+        } else {
+          setErrorMsg(`Mã PIN không đúng (còn ${5 - nextAttempts} lần thử)`);
+        }
+      } else {
+        soundManager.playCoinIn();
+      }
+    }
+  };
+
+  const handleBackspace = () => {
+    soundManager.playTap();
+    setEntered((prev) => prev.slice(0, -1));
+  };
+
+  return (
+    <main className="mx-auto flex h-full w-full max-w-md flex-col items-center justify-between bg-gradient-to-b from-sky-100 via-slate-50 to-amber-50 px-6 py-10">
+      <div className="mt-8 flex flex-col items-center text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-3xl border-b-4 border-blue-800 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md">
+          <Lock className="h-6 w-6" />
+        </div>
+        <h1 className="mt-4 text-lg font-bold text-slate-900">My Little Company</h1>
+        <p className="mt-1 text-xs text-slate-500">
+          Nhập mã PIN {pinLength} chữ số để mở sổ tài chính
+        </p>
+
+        {/* PIN Dot Indicators */}
+        <div className="mt-6 flex gap-3">
+          {Array.from({ length: pinLength }).map((_, idx) => {
+            const filled = idx < entered.length;
+            return (
+              <span
+                key={idx}
+                className={`h-3.5 w-3.5 rounded-full transition-all ${
+                  filled ? 'scale-110 bg-slate-900' : 'bg-slate-200 ring-1 ring-slate-300'
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        {errorMsg && (
+          <p className="mt-4 rounded-2xl bg-rose-50 px-3 py-1.5 text-xs font-semibold text-expense">
+            {remainingSec > 0 ? `Vui lòng thử lại sau ${remainingSec} giây` : errorMsg}
+          </p>
+        )}
+      </div>
+
+      {/* Numeric Keypad */}
+      <div className="grid w-full max-w-xs grid-cols-3 gap-3 pb-4">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => void handleDigit(d)}
+            className="flex h-14 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-lg font-bold text-slate-900 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
+          >
+            {d}
+          </button>
+        ))}
+        <div />
+        <button
+          type="button"
+          onClick={() => void handleDigit('0')}
+          className="flex h-14 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-lg font-bold text-slate-900 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
+        >
+          0
+        </button>
+        <button
+          type="button"
+          onClick={handleBackspace}
+          aria-label="Xóa số"
+          className="flex h-14 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-slate-700 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5"
+        >
+          <Delete className="h-5 w-5" />
+        </button>
+      </div>
+    </main>
+  );
+}

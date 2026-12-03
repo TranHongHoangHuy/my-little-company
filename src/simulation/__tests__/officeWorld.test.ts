@@ -2,12 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { mapTransactionToOfficeJob } from '../../domain/simulationMapper';
 import type { TransactionRecord } from '../../domain/types';
 import { sampleCharacterPose, type AnimState } from '../animator';
-import { advanceAgentPosition, findWaypointPath, pathCrossesAnyWall } from '../navigation';
-import { NODES, type StationId } from '../officeLayout';
+import {
+  advanceAgentPosition,
+  findPathToPoint,
+  findWaypointPath,
+  pathCrossesAnyObstacle,
+  pathCrossesAnyWall,
+} from '../navigation';
+import {
+  buildOfficeTierLayout,
+  NODES,
+  resolveOfficeTier,
+  type StationId,
+} from '../officeLayout';
 import {
   computeTreasuryLedLevel,
   computeVaultStackCount,
   OfficeSimulationWorld,
+  STAFF_ROSTER,
 } from '../officeWorld';
 
 function makeRecord(overrides: Partial<TransactionRecord>): TransactionRecord {
@@ -222,5 +234,210 @@ describe('Phase 3 & Phase 4 Office 3D Simulation', () => {
     expect(world.agents).toHaveLength(5);
     world.setMaxStaff(10);
     expect(world.agents).toHaveLength(10);
+
+    for (const profile of STAFF_ROSTER) {
+      expect(profile.vestColor).toMatch(/^#[0-9A-F]{6}$/i);
+      expect(profile.tieColor).toMatch(/^#[0-9A-F]{6}$/i);
+      expect(profile.bottomColor).toMatch(/^#[0-9A-F]{6}$/i);
+    }
+  });
+
+  it('expands office size across 3 tiers with 1-to-1 workstations and screen-facing rotationY', () => {
+    expect(resolveOfficeTier(1, 5)).toBe(1);
+    expect(resolveOfficeTier(2, 7)).toBe(2);
+    expect(resolveOfficeTier(3, 8)).toBe(2);
+    expect(resolveOfficeTier(4, 10)).toBe(3);
+
+    const t1 = buildOfficeTierLayout(1, 5);
+    const t2 = buildOfficeTierLayout(2, 7);
+    const t3 = buildOfficeTierLayout(4, 10);
+    expect(t2.halfWidth).toBeGreaterThan(t1.halfWidth);
+    expect(t2.halfDepth).toBeGreaterThan(t1.halfDepth);
+    expect(t3.halfWidth).toBeGreaterThan(t2.halfWidth);
+    expect(t3.halfDepth).toBeGreaterThan(t2.halfDepth);
+
+    for (const [level, staffCount] of [
+      [1, 5],
+      [2, 7],
+      [3, 8],
+      [5, 10],
+    ] as const) {
+      const world = new OfficeSimulationWorld(staffCount, level);
+      expect(world.layout.workstations).toHaveLength(staffCount);
+      expect(world.agents).toHaveLength(staffCount);
+
+      for (let i = 0; i < staffCount; i++) {
+        const agent = world.agents[i];
+        const ws = world.layout.workstations[i];
+        expect(agent.x).toBeCloseTo(ws.seatPos.x, 4);
+        expect(agent.z).toBeCloseTo(ws.seatPos.z, 4);
+        expect(agent.rotationY).toBeCloseTo(ws.facingY, 4);
+        expect(agent.rotationY).not.toBe(0);
+        // Ensure seatPos is never buried inside any furniture or wall obstacle
+        expect(pathCrossesAnyObstacle([ws.seatPos, ws.seatPos], world.layout.obstacles, 0.05)).toBe(
+          false
+        );
+      }
+    }
+  });
+
+  it('routes between workstations, printer, water cooler and stations without clipping furniture or walls', () => {
+    for (const [level, staffCount] of [
+      [1, 5],
+      [5, 10],
+    ] as const) {
+      const layout = buildOfficeTierLayout(level, staffCount);
+      const destinations = [
+        layout.breakFacilities[0].primarySlot, // WATER_COOLER
+        layout.breakFacilities[1].primarySlot, // PRINTER
+        layout.jobStationSlots.RECEPTION_DESK[0],
+        layout.jobStationSlots.ACCOUNTING_DESK[0],
+        layout.jobStationSlots.TREASURY_SERVER[0],
+        layout.jobStationSlots.VAULT_SHELF[0],
+      ];
+
+      for (const ws of layout.workstations) {
+        for (const dest of destinations) {
+          const path = [ws.seatPos, ...findPathToPoint(ws.seatPos, dest, layout)];
+          expect(path.length).toBeGreaterThanOrEqual(2);
+          expect(pathCrossesAnyObstacle(path, layout.obstacles, 0.05)).toBe(false);
+          expect(pathCrossesAnyWall(path, layout.interiorWalls)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('uses standing STAMP pose for accounting approval instead of mid-air sitting WORK', () => {
+    const world = new OfficeSimulationWorld(5, 1);
+    world.enqueueJob(
+      mapTransactionToOfficeJob(
+        makeRecord({ type: 'INCOME', amount: 12_000_000, accountType: 'BANK' })
+      )
+    );
+
+    let sawStamp = false;
+    for (let i = 0; i < 240; i++) {
+      world.step(0.05);
+      if (world.agents.some((a) => a.animState === 'STAMP' && a.approvalProgress !== null)) {
+        sawStamp = true;
+      }
+    }
+    expect(sawStamp).toBe(true);
+    expect(sampleCharacterPose('STAMP', 0.2).rootY).toBeGreaterThan(-0.05);
+  });
+
+  it('queues politely at crowded break spots without infinite circular orbiting', () => {
+    const world = new OfficeSimulationWorld(10, 5);
+    // Force every agent's desk timer to expire immediately so multiple agents seek break spots simultaneously
+    for (const agent of world.agents) {
+      agent.idleTimer = 0.01;
+    }
+
+    const queuePositions = new Map<string, Array<{ x: number; z: number }>>();
+    const walkStreaks = new Map<string, number>();
+    const nearTargetWalkSec = new Map<string, number>();
+    let maxWalkStreakSec = 0;
+    let maxNearTargetWalkSec = 0;
+    let sawQueuedIdle = false;
+
+    for (let stepIdx = 0; stepIdx < 480; stepIdx++) {
+      world.step(0.05);
+
+      // Verify per-facility capacity invariant: at most 1 RESTING and 1 QUEUED_BREAK
+      const restCounts = new Map<string, number>();
+      const queueCounts = new Map<string, number>();
+      for (const agent of world.agents) {
+        if (agent.idleMode === 'RESTING' && agent.targetBreakId) {
+          restCounts.set(agent.targetBreakId, (restCounts.get(agent.targetBreakId) ?? 0) + 1);
+        }
+        if (agent.idleMode === 'QUEUED_BREAK' && agent.targetBreakId) {
+          sawQueuedIdle = true;
+          expect(agent.animState).toBe('IDLE');
+          queueCounts.set(agent.targetBreakId, (queueCounts.get(agent.targetBreakId) ?? 0) + 1);
+          const hist = queuePositions.get(agent.profile.id) ?? [];
+          hist.push({ x: agent.x, z: agent.z });
+          queuePositions.set(agent.profile.id, hist);
+        }
+
+        if (agent.animState === 'WALK' || agent.animState === 'CARRY_WALK') {
+          const streak = (walkStreaks.get(agent.profile.id) ?? 0) + 0.05;
+          walkStreaks.set(agent.profile.id, streak);
+          maxWalkStreakSec = Math.max(maxWalkStreakSec, streak);
+
+          const finalWp = agent.waypoints[agent.waypoints.length - 1];
+          if (finalWp && Math.hypot(finalWp.x - agent.x, finalWp.z - agent.z) < 0.9) {
+            const nearSec = (nearTargetWalkSec.get(agent.profile.id) ?? 0) + 0.05;
+            nearTargetWalkSec.set(agent.profile.id, nearSec);
+            maxNearTargetWalkSec = Math.max(maxNearTargetWalkSec, nearSec);
+          } else {
+            nearTargetWalkSec.set(agent.profile.id, 0);
+          }
+        } else {
+          walkStreaks.set(agent.profile.id, 0);
+          nearTargetWalkSec.set(agent.profile.id, 0);
+        }
+      }
+
+      for (const c of restCounts.values()) expect(c).toBeLessThanOrEqual(1);
+      for (const c of queueCounts.values()) expect(c).toBeLessThanOrEqual(1);
+    }
+
+    if (sawQueuedIdle) {
+      for (const hist of queuePositions.values()) {
+        if (hist.length >= 2) {
+          const d = Math.hypot(hist[hist.length - 1].x - hist[0].x, hist[hist.length - 1].z - hist[0].z);
+          expect(d).toBeLessThan(0.01);
+        }
+      }
+    }
+
+    // Walking close to destination (< 0.9m) must settle swiftly rather than orbiting in circles
+    expect(maxNearTargetWalkSec).toBeLessThan(1.2);
+    // Even across the large Tier 3 HQ (~20m cross-office walk), no walk lasts endlessly
+    expect(maxWalkStreakSec).toBeLessThan(15.0);
+  });
+
+  it('auto-repaths out of room corner when doorway avoidance pushes an agent behind a wall', () => {
+    const world = new OfficeSimulationWorld(7, 2);
+    const nam = world.agents.find((a) => a.profile.id === 'staff_nam')!;
+    const hung = world.agents.find((a) => a.profile.id === 'staff_hung')!;
+    const cooler = world.layout.breakFacilities.find((f) => f.id === 'WATER_COOLER')!;
+    const printer = world.layout.breakFacilities.find((f) => f.id === 'PRINTER')!;
+
+    // Simulate Nam pushed behind the SE Accounting wall corner while still holding a stale corridor waypoint
+    nam.x = -1.78;
+    nam.z = -2.75;
+    nam.idleMode = 'GO_BREAK';
+    nam.targetBreakId = 'WATER_COOLER';
+    nam.breakSlotRole = 'PRIMARY';
+    nam.waypoints = [{ x: cooler.primarySlot.x, z: cooler.primarySlot.z }];
+
+    // Simulate Hung approaching PRINTER through the same Accounting doorway
+    hung.x = -1.45;
+    hung.z = -3.35;
+    hung.idleMode = 'GO_BREAK';
+    hung.targetBreakId = 'PRINTER';
+    hung.breakSlotRole = 'PRIMARY';
+    hung.waypoints = findPathToPoint({ x: hung.x, z: hung.z }, printer.primarySlot, world.layout);
+
+    let escapedViaDoorway = false;
+    let reachedCooler = false;
+
+    for (let stepIdx = 0; stepIdx < 160; stepIdx++) {
+      world.step(0.05);
+      if (nam.z <= -3.15 && nam.x > -1.8) {
+        escapedViaDoorway = true;
+      }
+      if (
+        (nam.idleMode as string) === 'RESTING' &&
+        Math.hypot(nam.x - cooler.primarySlot.x, nam.z - cooler.primarySlot.z) < 0.2
+      ) {
+        reachedCooler = true;
+        break;
+      }
+    }
+
+    expect(escapedViaDoorway).toBe(true);
+    expect(reachedCooler).toBe(true);
   });
 });

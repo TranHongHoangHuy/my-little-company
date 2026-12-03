@@ -87,4 +87,41 @@ describe('useAppStore integration', () => {
     await store.getState().setActiveTab('REPORTS');
     expect(store.getState().companyState?.xp).toBe(xpAfterFirstView);
   });
+
+  it('supports shop purchase, quest claiming, PIN lock/unlock, and JSON/CSV export through store', async () => {
+    await store.getState().saveTransaction({
+      type: 'EXPENSE',
+      amount: 35_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_cash',
+      txDate: today,
+      note: 'Bánh mì',
+    });
+
+    // Claim daily_tx_1 quest
+    expect(store.getState().claimableQuestCount).toBeGreaterThanOrEqual(2);
+    await store.getState().claimQuest('daily_tx_1');
+    expect(store.getState().quests.find((q) => q.key === 'daily_tx_1')?.claimed).toBe(true);
+
+    // Purchase Level 1 Bonsai
+    await store.getState().purchaseShopItem('item_plant_bonsai');
+    expect(store.getState().officeModifiers.equippedItemIds).toContain('item_plant_bonsai');
+
+    // Setup PIN, lock, and unlock
+    await store.getState().setupPin('2580');
+    expect(store.getState().pinEnabled).toBe(true);
+    store.getState().lockApp();
+    expect(store.getState().isLocked).toBe(true);
+    expect(await store.getState().verifyAndUnlockPin('0000')).toBe(false);
+    expect(store.getState().isLocked).toBe(true);
+    expect(await store.getState().verifyAndUnlockPin('2580')).toBe(true);
+    expect(store.getState().isLocked).toBe(false);
+
+    // Export CSV & JSON
+    const csv = await store.getState().exportTransactionsCsv();
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('Bánh mì');
+    const json = await store.getState().exportBackupJson();
+    expect(json).toContain('MY_LITTLE_COMPANY_BACKUP');
+  });
 });

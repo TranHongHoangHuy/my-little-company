@@ -1,0 +1,427 @@
+import type { ISqliteDriver } from '../db/types';
+import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
+
+export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
+export const BACKUP_SCHEMA_VERSION = 1;
+
+interface BackupPayload {
+  format: string;
+  schemaVersion: number;
+  exportedAt: string;
+  accounts: Array<{
+    id: string;
+    name: string;
+    type: string;
+    initial_balance: number;
+    color: string;
+    icon: string;
+    is_archived: number;
+    sort_order: number;
+    created_at: string;
+  }>;
+  categories: Array<{
+    id: string;
+    name: string;
+    type: string;
+    icon: string;
+    color: string;
+    is_default: number;
+    sort_order: number;
+  }>;
+  transactions: Array<{
+    id: string;
+    type: string;
+    amount: number;
+    category_id: string | null;
+    account_id: string;
+    to_account_id: string | null;
+    tx_date: string;
+    note: string;
+    search_text?: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  budgets: Array<{
+    id: string;
+    category_id: string;
+    month_key: string;
+    limit_amount: number;
+  }>;
+  companyState: {
+    level: number;
+    xp: number;
+    coins: number;
+    streak_days: number;
+    last_reward_date: string | null;
+    daily_tx_reward_count: number;
+    last_report_reward_month: string | null;
+  };
+  unlockedItems: Array<{
+    item_id: string;
+    unlocked_at: string;
+    equipped: number;
+  }>;
+  questsProgress: Array<{
+    quest_key: string;
+    period_key: string;
+    progress: number;
+    target: number;
+    claimed: number;
+  }>;
+  appSettings: Array<{ key: string; value: string }>;
+}
+
+const PIN_SETTING_KEYS = new Set(['pin_hash', 'pin_salt', 'pin_length']);
+
+function escapeCsvCell(raw: string | number | null | undefined, neutralizeFormula = false): string {
+  let str = raw === null || raw === undefined ? '' : String(raw);
+  if (neutralizeFormula && /^[=+\-@]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export class BackupService {
+  constructor(private driver: ISqliteDriver) {}
+
+  async exportBackupJson(): Promise<string> {
+    const [
+      accounts,
+      categories,
+      transactions,
+      budgets,
+      companyRows,
+      unlockedItems,
+      questsProgress,
+      settingsRows,
+    ] = await Promise.all([
+      this.driver.query<BackupPayload['accounts'][number]>(
+        'SELECT id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at FROM accounts ORDER BY sort_order ASC'
+      ),
+      this.driver.query<BackupPayload['categories'][number]>(
+        'SELECT id, name, type, icon, color, is_default, sort_order FROM categories ORDER BY type ASC, sort_order ASC'
+      ),
+      this.driver.query<BackupPayload['transactions'][number]>(
+        'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
+      ),
+      this.driver.query<BackupPayload['budgets'][number]>(
+        'SELECT id, category_id, month_key, limit_amount FROM budgets'
+      ),
+      this.driver.query<BackupPayload['companyState']>(
+        'SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month FROM company_state WHERE id = 1'
+      ),
+      this.driver.query<BackupPayload['unlockedItems'][number]>(
+        'SELECT item_id, unlocked_at, equipped FROM unlocked_items'
+      ),
+      this.driver.query<BackupPayload['questsProgress'][number]>(
+        'SELECT quest_key, period_key, progress, target, claimed FROM quests_progress'
+      ),
+      this.driver.query<{ key: string; value: string }>(
+        'SELECT key, value FROM app_settings'
+      ),
+    ]);
+
+    const appSettings = settingsRows.filter((s) => !PIN_SETTING_KEYS.has(s.key));
+
+    const payload: BackupPayload = {
+      format: BACKUP_FORMAT,
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      accounts,
+      categories,
+      transactions,
+      budgets,
+      companyState: companyRows[0] ?? {
+        level: 1,
+        xp: 0,
+        coins: 100,
+        streak_days: 0,
+        last_reward_date: null,
+        daily_tx_reward_count: 0,
+        last_report_reward_month: null,
+      },
+      unlockedItems,
+      questsProgress,
+      appSettings,
+    };
+
+    return JSON.stringify(payload, null, 2);
+  }
+
+  private parseAndValidateBackup(jsonText: string): BackupPayload {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch {
+      throw new Error('Tệp sao lưu không đúng định dạng JSON');
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Dữ liệu sao lưu không hợp lệ');
+    }
+    const data = parsed as Partial<BackupPayload>;
+    if (data.format !== BACKUP_FORMAT || data.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+      throw new Error('Tệp sao lưu không phải định dạng hợp lệ của My Little Company');
+    }
+    if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
+      throw new Error('Bản sao lưu thiếu danh sách tài khoản');
+    }
+    if (!Array.isArray(data.categories) || data.categories.length === 0) {
+      throw new Error('Bản sao lưu thiếu danh sách danh mục');
+    }
+    if (!Array.isArray(data.transactions) || !Array.isArray(data.budgets)) {
+      throw new Error('Bản sao lưu thiếu dữ liệu giao dịch hoặc ngân sách');
+    }
+
+    const accountIds = new Set<string>();
+    for (const acc of data.accounts) {
+      if (
+        !acc.id ||
+        !acc.name ||
+        !['CASH', 'BANK', 'EWALLET'].includes(acc.type) ||
+        !Number.isSafeInteger(acc.initial_balance)
+      ) {
+        throw new Error('Dữ liệu tài khoản trong tệp sao lưu bị hỏng');
+      }
+      accountIds.add(acc.id);
+    }
+
+    const categoryMap = new Map<string, string>();
+    for (const cat of data.categories) {
+      if (!cat.id || !cat.name || !['INCOME', 'EXPENSE'].includes(cat.type)) {
+        throw new Error('Dữ liệu danh mục trong tệp sao lưu bị hỏng');
+      }
+      categoryMap.set(cat.id, cat.name);
+    }
+
+    for (const tx of data.transactions) {
+      if (
+        !tx.id ||
+        !['INCOME', 'EXPENSE', 'TRANSFER'].includes(tx.type) ||
+        !Number.isSafeInteger(tx.amount) ||
+        tx.amount <= 0 ||
+        !isValidIsoDate(tx.tx_date) ||
+        !accountIds.has(tx.account_id)
+      ) {
+        throw new Error('Dữ liệu giao dịch trong tệp sao lưu không hợp lệ');
+      }
+      if (tx.type === 'TRANSFER') {
+        if (!tx.to_account_id || !accountIds.has(tx.to_account_id) || tx.to_account_id === tx.account_id) {
+          throw new Error('Giao dịch chuyển khoản trong bản sao lưu không hợp lệ');
+        }
+      } else if (!tx.category_id || !categoryMap.has(tx.category_id)) {
+        throw new Error('Danh mục giao dịch trong bản sao lưu không tồn tại');
+      }
+    }
+
+    for (const b of data.budgets) {
+      if (
+        !b.id ||
+        !categoryMap.has(b.category_id) ||
+        !isValidMonthKey(b.month_key) ||
+        !Number.isSafeInteger(b.limit_amount) ||
+        b.limit_amount <= 0
+      ) {
+        throw new Error('Dữ liệu ngân sách trong bản sao lưu không hợp lệ');
+      }
+    }
+
+    if (!data.companyState || !Number.isSafeInteger(data.companyState.xp) || !Number.isSafeInteger(data.companyState.coins)) {
+      throw new Error('Dữ liệu công ty 3D trong bản sao lưu không hợp lệ');
+    }
+
+    return data as BackupPayload;
+  }
+
+  async restoreBackupJson(
+    jsonText: string
+  ): Promise<{ accountCount: number; transactionCount: number }> {
+    const data = this.parseAndValidateBackup(jsonText);
+
+    await this.driver.transaction(async () => {
+      await this.driver.run('DELETE FROM transactions');
+      await this.driver.run('DELETE FROM budgets');
+      await this.driver.run('DELETE FROM accounts');
+      await this.driver.run('DELETE FROM categories');
+      await this.driver.run('DELETE FROM unlocked_items');
+      await this.driver.run('DELETE FROM quests_progress');
+      // Preserve local security PIN settings across restore
+      await this.driver.run(
+        "DELETE FROM app_settings WHERE key NOT IN ('pin_hash', 'pin_salt', 'pin_length')"
+      );
+
+      for (const acc of data.accounts) {
+        await this.driver.run(
+          `INSERT INTO accounts (id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            acc.id,
+            acc.name,
+            acc.type,
+            acc.initial_balance,
+            acc.color,
+            acc.icon,
+            acc.is_archived ? 1 : 0,
+            acc.sort_order ?? 0,
+            acc.created_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      const catNames = new Map<string, string>();
+      for (const cat of data.categories) {
+        catNames.set(cat.id, cat.name);
+        await this.driver.run(
+          `INSERT INTO categories (id, name, type, icon, color, is_default, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            cat.id,
+            cat.name,
+            cat.type,
+            cat.icon,
+            cat.color,
+            cat.is_default ? 1 : 0,
+            cat.sort_order ?? 0,
+          ]
+        );
+      }
+
+      const accNames = new Map(data.accounts.map((a) => [a.id, a.name]));
+      for (const tx of data.transactions) {
+        const computedSearch =
+          tx.search_text && tx.search_text.length > 0
+            ? tx.search_text
+            : removeVietnameseTones(
+                [
+                  tx.category_id ? catNames.get(tx.category_id) ?? '' : 'chuyen khoan noi bo',
+                  accNames.get(tx.account_id) ?? '',
+                  tx.to_account_id ? accNames.get(tx.to_account_id) ?? '' : '',
+                  tx.note ?? '',
+                  String(tx.amount),
+                ].join(' ')
+              );
+
+        await this.driver.run(
+          `INSERT INTO transactions
+           (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            tx.id,
+            tx.type,
+            tx.amount,
+            tx.category_id,
+            tx.account_id,
+            tx.to_account_id,
+            tx.tx_date,
+            tx.note ?? '',
+            computedSearch,
+            tx.created_at ?? new Date().toISOString(),
+            tx.updated_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      for (const b of data.budgets) {
+        await this.driver.run(
+          'INSERT INTO budgets (id, category_id, month_key, limit_amount) VALUES (?, ?, ?, ?)',
+          [b.id, b.category_id, b.month_key, b.limit_amount]
+        );
+      }
+
+      const cs = data.companyState;
+      await this.driver.run(
+        `UPDATE company_state
+         SET level = ?, xp = ?, coins = ?, streak_days = ?, last_reward_date = ?, daily_tx_reward_count = ?, last_report_reward_month = ?
+         WHERE id = 1`,
+        [
+          Math.min(5, Math.max(1, cs.level)),
+          Math.max(0, cs.xp),
+          Math.max(0, cs.coins),
+          Math.max(0, cs.streak_days ?? 0),
+          cs.last_reward_date ?? null,
+          Math.max(0, cs.daily_tx_reward_count ?? 0),
+          cs.last_report_reward_month ?? null,
+        ]
+      );
+
+      for (const item of data.unlockedItems ?? []) {
+        await this.driver.run(
+          'INSERT INTO unlocked_items (item_id, unlocked_at, equipped) VALUES (?, ?, ?)',
+          [item.item_id, item.unlocked_at, item.equipped ? 1 : 0]
+        );
+      }
+
+      for (const q of data.questsProgress ?? []) {
+        await this.driver.run(
+          'INSERT INTO quests_progress (quest_key, period_key, progress, target, claimed) VALUES (?, ?, ?, ?, ?)',
+          [q.quest_key, q.period_key, q.progress, q.target, q.claimed ? 1 : 0]
+        );
+      }
+
+      for (const s of data.appSettings ?? []) {
+        if (!PIN_SETTING_KEYS.has(s.key)) {
+          await this.driver.run(
+            'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+            [s.key, String(s.value)]
+          );
+        }
+      }
+    });
+
+    return {
+      accountCount: data.accounts.length,
+      transactionCount: data.transactions.length,
+    };
+  }
+
+  async exportTransactionsCsv(): Promise<string> {
+    const rows = await this.driver.query<{
+      tx_date: string;
+      type: string;
+      category_name: string | null;
+      account_name: string;
+      to_account_name: string | null;
+      amount: number;
+      note: string;
+    }>(
+      `SELECT
+        t.tx_date, t.type, c.name AS category_name,
+        a.name AS account_name, ta.name AS to_account_name,
+        t.amount, t.note
+       FROM transactions t
+       JOIN accounts a ON a.id = t.account_id
+       LEFT JOIN accounts ta ON ta.id = t.to_account_id
+       LEFT JOIN categories c ON c.id = t.category_id
+       ORDER BY t.tx_date DESC, t.created_at DESC`
+    );
+
+    const header = 'Ngày,Loại giao dịch,Danh mục,Tài khoản,Tài khoản đích,Số tiền (VNĐ),Ghi chú';
+    const lines = [header];
+
+    for (const r of rows) {
+      const typeLabel =
+        r.type === 'INCOME'
+          ? 'Thu nhập'
+          : r.type === 'EXPENSE'
+            ? 'Chi tiêu'
+            : 'Chuyển khoản';
+      const catLabel = r.type === 'TRANSFER' ? 'Chuyển khoản nội bộ' : (r.category_name ?? '');
+      lines.push(
+        [
+          escapeCsvCell(r.tx_date),
+          escapeCsvCell(typeLabel),
+          escapeCsvCell(catLabel, true),
+          escapeCsvCell(r.account_name, true),
+          escapeCsvCell(r.to_account_name ?? '', true),
+          escapeCsvCell(Number(r.amount)),
+          escapeCsvCell(r.note ?? '', true),
+        ].join(',')
+      );
+    }
+
+    return `\uFEFF${lines.join('\r\n')}`;
+  }
+}

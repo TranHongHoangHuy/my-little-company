@@ -467,7 +467,13 @@ export function QuickAddSheet() {
               type="button"
               disabled={submitting}
               onClick={() => void handleSave()}
-              className="flex h-11 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-sm transition active:scale-95 disabled:opacity-60"
+              className={`flex h-11 items-center justify-center rounded-2xl border-b-2 text-sm font-bold text-white shadow-sm transition active:translate-y-0.5 active:scale-95 disabled:opacity-60 ${
+                txType === 'INCOME'
+                  ? 'border-emerald-700 bg-gradient-to-br from-emerald-500 to-teal-600'
+                  : txType === 'EXPENSE'
+                    ? 'border-rose-700 bg-gradient-to-br from-rose-500 to-pink-600'
+                    : 'border-blue-700 bg-gradient-to-br from-blue-500 to-indigo-600'
+              }`}
             >
               {submitting ? '...' : 'Lưu'}
             </button>
@@ -501,7 +507,7 @@ function NumpadKey({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex h-11 items-center justify-center rounded-2xl bg-white text-base font-bold text-slate-900 shadow-sm ring-1 ring-slate-200 active:scale-95 active:bg-slate-100"
+      className="flex h-11 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-base font-bold text-slate-900 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
     >
       {label}
     </button>

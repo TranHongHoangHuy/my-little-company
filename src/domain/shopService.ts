@@ -1,0 +1,225 @@
+import type { ISqliteDriver } from '../db/types';
+import type { CompanyProgressionService } from './companyProgressionService';
+import type { OfficeModifiers, ShopCatalogItem, ShopItemView } from './types';
+
+export const SHOP_CATALOG: readonly ShopCatalogItem[] = [
+  {
+    id: 'item_plant_bonsai',
+    name: 'Cây Bonsai Tài Lộc',
+    description: 'Đặt trên quầy Lễ tân tạo cảm giác tươi mát.',
+    category: 'DECOR',
+    cost: 40,
+    requiredLevel: 1,
+    speedBonus: 0,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_rug_pastel',
+    name: 'Thảm Sảnh Trung Tâm',
+    description: 'Trải thảm hành lang trung tâm nối liền 4 phòng.',
+    category: 'DECOR',
+    cost: 60,
+    requiredLevel: 1,
+    speedBonus: 0,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_wall_art',
+    name: 'Bộ Tranh Tối Giản',
+    description: 'Treo tranh nghệ thuật tại tường phòng Kế toán & Ngân quỹ.',
+    category: 'DECOR',
+    cost: 80,
+    requiredLevel: 1,
+    speedBonus: 0,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_desk_lamp',
+    name: 'Đèn Bàn LED Ấm Áp',
+    description: 'Tăng +6% tốc độ duyệt hồ sơ cho nhân viên.',
+    category: 'UPGRADE',
+    cost: 90,
+    requiredLevel: 2,
+    speedBonus: 0.06,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_ergonomic_chair',
+    name: 'Ghế Công Thái Học',
+    description: 'Tăng +8% tốc độ làm việc thoải mái suốt ngày dài.',
+    category: 'UPGRADE',
+    cost: 120,
+    requiredLevel: 2,
+    speedBonus: 0.08,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_seasonal_tet',
+    name: 'Mai Vàng & Đèn Lồng',
+    description: 'Trang trí rực rỡ không khí lễ hội trước cửa chính.',
+    category: 'DECOR',
+    cost: 150,
+    requiredLevel: 2,
+    speedBonus: 0,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_hire_specialist',
+    name: 'Tuyển Chuyên Viên Mới',
+    description: 'Bổ sung thêm 1 nhân viên Chibi xử lý giao dịch song song.',
+    category: 'STAFF',
+    cost: 180,
+    requiredLevel: 2,
+    speedBonus: 0,
+    staffBonus: 1,
+  },
+  {
+    id: 'item_coffee_machine',
+    name: 'Máy Pha Cà Phê Espresso',
+    description: 'Đặt tại sảnh nghỉ, tăng +8% tốc độ di chuyển nhân sự.',
+    category: 'UPGRADE',
+    cost: 160,
+    requiredLevel: 3,
+    speedBonus: 0.08,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_uniform_exec',
+    name: 'Đồng Phục Vest Chibi',
+    description: 'Trang phục vest xanh thanh lịch cho toàn bộ nhân viên.',
+    category: 'UNIFORM',
+    cost: 170,
+    requiredLevel: 3,
+    speedBonus: 0,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_vending_machine',
+    name: 'Máy Bán Nước Tự Động',
+    description: 'Tiện ích giải khát tăng +4% nhịp vận hành văn phòng.',
+    category: 'DECOR',
+    cost: 200,
+    requiredLevel: 3,
+    speedBonus: 0.04,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_gold_safe',
+    name: 'Két Sắt Hoàng Gia',
+    description: 'Nâng cấp két sắt mạ vàng tại Kho tiền, tăng +8% tốc độ.',
+    category: 'UPGRADE',
+    cost: 260,
+    requiredLevel: 4,
+    speedBonus: 0.08,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_server_turbo',
+    name: 'Máy Chủ Quang Học Turbo',
+    description: 'Dải đèn turbo tại phòng Ngân quỹ, tăng +10% tốc độ.',
+    category: 'UPGRADE',
+    cost: 320,
+    requiredLevel: 5,
+    speedBonus: 0.1,
+    staffBonus: 0,
+  },
+];
+
+interface UnlockedRow {
+  item_id: string;
+  equipped: number;
+}
+
+export class ShopService {
+  constructor(
+    private driver: ISqliteDriver,
+    private progression: CompanyProgressionService
+  ) {}
+
+  async listItems(): Promise<ShopItemView[]> {
+    const [company, unlockedRows] = await Promise.all([
+      this.progression.getState(),
+      this.driver.query<UnlockedRow>('SELECT item_id, equipped FROM unlocked_items'),
+    ]);
+
+    const unlockedMap = new Map(unlockedRows.map((r) => [r.item_id, Number(r.equipped) === 1]));
+
+    return SHOP_CATALOG.map((item) => {
+      const owned = unlockedMap.has(item.id);
+      return {
+        ...item,
+        owned,
+        equipped: unlockedMap.get(item.id) ?? false,
+        unlockedByLevel: company.level >= item.requiredLevel,
+      };
+    });
+  }
+
+  async purchaseItem(itemId: string): Promise<ShopItemView> {
+    const catalogItem = SHOP_CATALOG.find((i) => i.id === itemId);
+    if (!catalogItem) {
+      throw new Error('Không tìm thấy vật phẩm trong cửa hàng');
+    }
+
+    const company = await this.progression.getState();
+    if (company.level < catalogItem.requiredLevel) {
+      throw new Error(`Cần đạt Công ty Cấp ${catalogItem.requiredLevel} để mở khóa`);
+    }
+
+    const existing = await this.driver.query<UnlockedRow>(
+      'SELECT item_id, equipped FROM unlocked_items WHERE item_id = ?',
+      [itemId]
+    );
+    if (existing.length > 0) {
+      throw new Error('Bạn đã sở hữu vật phẩm này rồi');
+    }
+
+    await this.driver.transaction(async () => {
+      await this.progression.spendCoins(catalogItem.cost);
+      await this.driver.run(
+        'INSERT INTO unlocked_items (item_id, unlocked_at, equipped) VALUES (?, ?, 1)',
+        [itemId, new Date().toISOString()]
+      );
+    });
+
+    return {
+      ...catalogItem,
+      owned: true,
+      equipped: true,
+      unlockedByLevel: true,
+    };
+  }
+
+  async toggleEquip(itemId: string, equipped: boolean): Promise<void> {
+    const res = await this.driver.run(
+      'UPDATE unlocked_items SET equipped = ? WHERE item_id = ?',
+      [equipped ? 1 : 0, itemId]
+    );
+    if (res.changes === 0) {
+      throw new Error('Bạn chưa sở hữu vật phẩm này');
+    }
+  }
+
+  async getOfficeModifiers(baseMaxStaff: number): Promise<OfficeModifiers> {
+    const rows = await this.driver.query<UnlockedRow>(
+      'SELECT item_id, equipped FROM unlocked_items WHERE equipped = 1'
+    );
+    const equippedItemIds = rows.map((r) => r.item_id);
+    const equippedSet = new Set(equippedItemIds);
+
+    let extraStaff = 0;
+    let speedSum = 0;
+    for (const item of SHOP_CATALOG) {
+      if (equippedSet.has(item.id)) {
+        extraStaff += item.staffBonus;
+        speedSum += item.speedBonus;
+      }
+    }
+
+    return {
+      equippedItemIds,
+      effectiveMaxStaff: Math.min(10, baseMaxStaff + extraStaff),
+      equipmentSpeedFactor: 1 + Math.min(0.4, speedSum),
+    };
+  }
+}

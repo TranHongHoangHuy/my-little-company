@@ -190,4 +190,49 @@ export class CompanyProgressionService {
       };
     });
   }
+
+  async grantBonusReward(xpAmount: number, coinAmount: number): Promise<RewardOutcome> {
+    if (!Number.isSafeInteger(xpAmount) || xpAmount < 0 || !Number.isSafeInteger(coinAmount) || coinAmount < 0) {
+      throw new Error('Giá trị thưởng XP/Xu không hợp lệ');
+    }
+
+    return this.driver.transaction(async () => {
+      const row = await this.getRow();
+      const prevLevel = Number(row.level);
+      const nextXp = Number(row.xp) + xpAmount;
+      const nextCoins = Number(row.coins) + coinAmount;
+      const nextLevel = resolveLevelFromXp(nextXp).level;
+
+      await this.driver.run(
+        'UPDATE company_state SET level = ?, xp = ?, coins = ? WHERE id = 1',
+        [nextLevel, nextXp, nextCoins]
+      );
+
+      return {
+        awardedXp: xpAmount,
+        awardedCoins: coinAmount,
+        dailyCapReached: false,
+        leveledUp: nextLevel > prevLevel,
+        newLevel: nextLevel,
+        streakBonusAwarded: false,
+      };
+    });
+  }
+
+  async spendCoins(cost: number): Promise<{ remainingCoins: number }> {
+    if (!Number.isSafeInteger(cost) || cost <= 0) {
+      throw new Error('Số Xu thanh toán không hợp lệ');
+    }
+
+    return this.driver.transaction(async () => {
+      const row = await this.getRow();
+      const currentCoins = Number(row.coins);
+      if (currentCoins < cost) {
+        throw new Error('Bạn chưa đủ Xu Công Ty để mua vật phẩm này');
+      }
+      const remainingCoins = currentCoins - cost;
+      await this.driver.run('UPDATE company_state SET coins = ? WHERE id = 1', [remainingCoins]);
+      return { remainingCoins };
+    });
+  }
 }
