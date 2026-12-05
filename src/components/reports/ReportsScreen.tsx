@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Award, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, Award, BarChart3, ChevronLeft, ChevronRight, SlidersHorizontal, Users, X } from 'lucide-react';
 import {
   formatNumberInputDots,
   formatVnd,
@@ -9,17 +9,23 @@ import {
 import type { Category } from '../../domain/types';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { DebtsSection } from '../debts/DebtsSection';
 import { SavingGoalsSection } from '../goals/SavingGoalsSection';
 import { CeoReportCardModal } from './CeoReportCardModal';
+import { CfoInsightsCard } from './CfoInsightsCard';
 import { DonutChart } from './DonutChart';
 import { SixMonthTrendChart } from './SixMonthTrendChart';
 
 export function ReportsScreen() {
   const selectedMonthKey = useAppStore((s) => s.selectedMonthKey);
   const setSelectedMonth = useAppStore((s) => s.setSelectedMonth);
+  const reportsSubTab = useAppStore((s) => s.reportsSubTab);
+  const setReportsSubTab = useAppStore((s) => s.setReportsSubTab);
   const report = useAppStore((s) => s.selectedMonthReport);
   const sixMonthTrend = useAppStore((s) => s.sixMonthTrend);
   const ceoReportCard = useAppStore((s) => s.ceoReportCard);
+  const cfoInsight = useAppStore((s) => s.cfoInsight);
+  const debtSummary = useAppStore((s) => s.debtSummary);
   const companyState = useAppStore((s) => s.companyState);
   const budgets = useAppStore((s) => s.budgets);
   const categories = useAppStore((s) => s.categories);
@@ -62,6 +68,7 @@ export function ReportsScreen() {
   const totalIncome = report?.totalIncome ?? 0;
   const totalExpense = report?.totalExpense ?? 0;
   const netSavings = report?.netSavings ?? 0;
+  const openDebtsCount = debtSummary.activeLendCount + debtSummary.activeBorrowCount;
 
   return (
     <section className="flex flex-1 flex-col overflow-hidden px-3 pb-3">
@@ -99,32 +106,68 @@ export function ReportsScreen() {
         </div>
       </div>
 
+      {/* Sub-Tabs: Phân tích & CFO | Sổ Công Nợ */}
+      <div className="mb-2.5 flex gap-1.5 rounded-2xl bg-white p-1 ring-1 ring-slate-200">
+        <button
+          type="button"
+          onClick={() => setReportsSubTab('ANALYTICS')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            reportsSubTab === 'ANALYTICS' ? 'bg-slate-900 text-white' : 'text-slate-600'
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          <span>Phân tích &amp; CFO</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setReportsSubTab('DEBTS')}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            reportsSubTab === 'DEBTS' ? 'bg-slate-900 text-white' : 'text-slate-600'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span>Sổ Công Nợ</span>
+          {openDebtsCount > 0 && (
+            <span className="rounded-full bg-transfer px-1.5 py-0.5 text-[10px] leading-none text-white">
+              {openDebtsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
       <div className="flex-1 space-y-3 overflow-y-auto pb-4">
-        {/* 3 Core Summary Cards */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-            <p className="text-[10px] font-semibold text-slate-400">Tổng Thu</p>
-            <p className="mt-1 truncate text-xs font-bold text-income">
-              {hideBalance ? '******' : formatVnd(totalIncome)}
-            </p>
-          </div>
-          <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-            <p className="text-[10px] font-semibold text-slate-400">Tổng Chi</p>
-            <p className="mt-1 truncate text-xs font-bold text-expense">
-              {hideBalance ? '******' : formatVnd(totalExpense)}
-            </p>
-          </div>
-          <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-            <p className="text-[10px] font-semibold text-slate-400">Tiết kiệm ròng</p>
-            <p
-              className={`mt-1 truncate text-xs font-bold ${
-                netSavings >= 0 ? 'text-transfer' : 'text-expense'
-              }`}
-            >
-              {hideBalance ? '******' : formatVnd(netSavings)}
-            </p>
-          </div>
-        </div>
+        {reportsSubTab === 'DEBTS' ? (
+          <DebtsSection />
+        ) : (
+          <>
+            {/* 3 Core Summary Cards */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
+                <p className="text-[10px] font-semibold text-slate-400">Tổng Thu</p>
+                <p className="mt-1 truncate text-xs font-bold text-income">
+                  {hideBalance ? '******' : formatVnd(totalIncome)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
+                <p className="text-[10px] font-semibold text-slate-400">Tổng Chi</p>
+                <p className="mt-1 truncate text-xs font-bold text-expense">
+                  {hideBalance ? '******' : formatVnd(totalExpense)}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
+                <p className="text-[10px] font-semibold text-slate-400">Tiết kiệm ròng</p>
+                <p
+                  className={`mt-1 truncate text-xs font-bold ${
+                    netSavings >= 0 ? 'text-transfer' : 'text-expense'
+                  }`}
+                >
+                  {hideBalance ? '******' : formatVnd(netSavings)}
+                </p>
+              </div>
+            </div>
+
+            {/* CFO Advisory & Safe-to-Spend Card */}
+            {cfoInsight && <CfoInsightsCard insight={cfoInsight} hideBalance={hideBalance} />}
 
         {/* CEO Summary Card Banner */}
         {ceoReportCard && (
@@ -288,6 +331,8 @@ export function ReportsScreen() {
               })}
           </div>
         </div>
+          </>
+        )}
       </div>
 
       {/* Budget Modal */}

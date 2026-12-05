@@ -455,7 +455,7 @@ export function SettingsScreen() {
         </div>
 
         <p className="pt-1 text-center text-[11px] font-medium text-slate-400">
-          My Little Company v1.3.1 • Hoạt động 100% Offline
+          My Little Company v1.5.0 • Hoạt động 100% Offline
         </p>
       </div>
 

@@ -1,4 +1,5 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, List, Search } from 'lucide-react';
 import {
   formatVnd,
   getNextMonthKey,
@@ -7,6 +8,7 @@ import {
 } from '../../domain/formatters';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { CalendarHeatmapView } from './CalendarHeatmapView';
 
 export function HistoryScreen() {
   const selectedMonthKey = useAppStore((s) => s.selectedMonthKey);
@@ -21,7 +23,19 @@ export function HistoryScreen() {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const today = getTodayIsoDate();
+  const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(today);
   const [year, month] = selectedMonthKey.split('-');
+
+  useEffect(() => {
+    if (selectedCalendarDate.slice(0, 7) !== selectedMonthKey) {
+      if (today.slice(0, 7) === selectedMonthKey) {
+        setSelectedCalendarDate(today);
+      } else {
+        setSelectedCalendarDate(historyGroups[0]?.date ?? `${selectedMonthKey}-01`);
+      }
+    }
+  }, [selectedMonthKey, selectedCalendarDate, today, historyGroups]);
 
   return (
     <section className="flex flex-1 flex-col overflow-hidden px-3 pb-3">
@@ -59,16 +73,43 @@ export function HistoryScreen() {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="relative mb-2">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
-          value={historySearchQuery}
-          onChange={(e) => void setHistoryFilter({ searchQuery: e.target.value })}
-          placeholder="Tìm ghi chú, danh mục (gõ không dấu OK)..."
-          className="w-full rounded-2xl bg-white py-2.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
-        />
+      {/* Search Bar & View Mode Switch */}
+      <div className="mb-2 flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={historySearchQuery}
+            onChange={(e) => void setHistoryFilter({ searchQuery: e.target.value })}
+            placeholder="Tìm ghi chú, danh mục (gõ không dấu OK)..."
+            className="w-full rounded-2xl bg-white py-2.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
+          />
+        </div>
+
+        <div className="flex shrink-0 rounded-2xl bg-white p-1 ring-1 ring-slate-200">
+          <button
+            type="button"
+            onClick={() => setViewMode('LIST')}
+            aria-label="Xem dạng danh sách"
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
+              viewMode === 'LIST' ? 'bg-slate-900 text-white' : 'text-slate-600'
+            }`}
+          >
+            <List className="h-3.5 w-3.5" />
+            <span>Danh sách</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('CALENDAR')}
+            aria-label="Xem lịch tháng"
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
+              viewMode === 'CALENDAR' ? 'bg-slate-900 text-white' : 'text-slate-600'
+            }`}
+          >
+            <CalendarDays className="h-3.5 w-3.5" />
+            <span>Lịch tháng</span>
+          </button>
+        </div>
       </div>
 
       {/* Wallet Filter Chips */}
@@ -100,9 +141,19 @@ export function HistoryScreen() {
         ))}
       </div>
 
-      {/* Grouped Transaction List */}
+      {/* Grouped Transaction List OR Calendar Heatmap View */}
       <div className="flex-1 space-y-3 overflow-y-auto pb-4">
-        {historyGroups.length === 0 ? (
+        {viewMode === 'CALENDAR' ? (
+          <CalendarHeatmapView
+            monthKey={selectedMonthKey}
+            groups={historyGroups}
+            selectedDate={selectedCalendarDate}
+            hideBalance={hideBalance}
+            onSelectDate={setSelectedCalendarDate}
+            onAddForDate={(isoDate) => openQuickAdd(null, isoDate)}
+            onEditTx={(tx) => openQuickAdd(tx)}
+          />
+        ) : historyGroups.length === 0 ? (
           <div className="rounded-3xl bg-white p-8 text-center ring-1 ring-slate-200">
             <p className="text-sm font-semibold text-slate-700">Chưa có giao dịch nào</p>
             <p className="mt-1 text-xs text-slate-400">

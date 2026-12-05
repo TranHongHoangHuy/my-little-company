@@ -1,7 +1,9 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Crosshair,
+  EyeOff,
   FastForward,
   Gift,
   Moon,
@@ -9,13 +11,17 @@ import {
   Sparkles,
   Sun,
   Sunset,
+  Users,
 } from 'lucide-react';
 import * as THREE from 'three';
+import { getTodayIsoDate } from '../../domain/formatters';
 import type { StaffAccessory } from '../../domain/types';
 import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
+  buildSmartHuddleQuotes,
   OfficeSimulationWorld,
   type SparkleBurst,
+  type VisitorAgent,
 } from '../../simulation/officeWorld';
 import { useAppStore } from '../../store/useAppStore';
 import { ChibiCharacterMesh } from './ChibiCharacterMesh';
@@ -130,6 +136,8 @@ function SceneController({
 }: SceneControllerProps) {
   const { camera, size } = useThree();
   const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
+  const [visitorsSnapshot, setVisitorsSnapshot] = useState<VisitorAgent[]>([]);
+  const lastVisitorKeyRef = useRef('');
   const lastOverlayKeyRef = useRef('');
   const lastJobCountRef = useRef(-1);
   const frameAccumRef = useRef(0);
@@ -155,13 +163,19 @@ function SceneController({
       setBurstsSnapshot(world.sparkleBursts.map((b) => ({ ...b })));
     }
 
+    const visitorKey = world.visitors.map((v) => v.profile.id).join('|');
+    if (visitorKey !== lastVisitorKeyRef.current) {
+      lastVisitorKeyRef.current = visitorKey;
+      setVisitorsSnapshot([...world.visitors]);
+    }
+
     const totalJobs = world.activeJobCount + world.queuedJobCount;
     if (totalJobs !== lastJobCountRef.current) {
       lastJobCountRef.current = totalJobs;
       onJobCountChange(totalJobs);
     }
 
-    // Build discrete list of active floating labels + agent chat bubbles
+    // Build discrete list of active floating labels + agent & visitor chat bubbles
     const items: OverlayBadge[] = [];
     const positions = new Map<string, { x: number; y: number; z: number }>();
 
@@ -174,6 +188,13 @@ function SceneController({
         const id = `bub_${agent.profile.id}`;
         items.push({ id, text: agent.chatBubble, tone: 'BUBBLE' });
         positions.set(id, { x: agent.x, y: 1.72, z: agent.z });
+      }
+    }
+    for (const visitor of world.visitors) {
+      if (visitor.chatBubble) {
+        const id = `vis_${visitor.profile.id}`;
+        items.push({ id, text: visitor.chatBubble, tone: 'BUBBLE' });
+        positions.set(id, { x: visitor.x, y: 1.72, z: visitor.z });
       }
     }
 
@@ -261,6 +282,14 @@ function SceneController({
         />
       ))}
 
+      {visitorsSnapshot.map((visitor) => (
+        <ChibiCharacterMesh
+          key={visitor.profile.id}
+          agent={visitor}
+          uniformExec={false}
+        />
+      ))}
+
       <SparkleBurstsMesh bursts={burstsSnapshot} />
     </>
   );
@@ -273,12 +302,18 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const savingGoals = useAppStore((s) => s.savingGoals);
   const staffStats = useAppStore((s) => s.staffStats);
   const shopItems = useAppStore((s) => s.shopItems);
+  const cfoInsight = useAppStore((s) => s.cfoInsight);
+  const currentMonthReport = useAppStore((s) => s.currentMonthReport);
+  const debtSummary = useAppStore((s) => s.debtSummary);
   const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
   const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
   const openQuestsTab = useAppStore((s) => s.openQuestsTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setShopSubTab = useAppStore((s) => s.setShopSubTab);
   const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
+  const triggerDailyHuddle = useAppStore((s) => s.triggerDailyHuddle);
+  const photoMode = useAppStore((s) => s.photoMode);
+  const setPhotoMode = useAppStore((s) => s.setPhotoMode);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
@@ -286,6 +321,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
+
+  const [huddleToast, setHuddleToast] = useState<string | null>(null);
+  const huddleToastTimerRef = useRef<number | null>(null);
 
   const companyLevel = companyState?.level ?? 1;
   const initialTier = resolveOfficeTier(companyLevel, officeModifiers.effectiveMaxStaff);
@@ -456,6 +494,45 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     };
   };
 
+  useEffect(() => {
+    return () => {
+      if (huddleToastTimerRef.current !== null) {
+        window.clearTimeout(huddleToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const hasHuddledToday = companyState?.lastHuddleDate === getTodayIsoDate();
+
+  const handleDailyHuddle = async () => {
+    const quotes = buildSmartHuddleQuotes({
+      cfoInsight,
+      currentMonthReport,
+      savingGoals,
+      debtSummary,
+      hideBalance,
+    });
+    world.triggerTeamHuddle(quotes);
+    try {
+      const outcome = await triggerDailyHuddle();
+      const msg =
+        outcome.awardedCoins > 0
+          ? outcome.leveledUp
+            ? `🎉 Họp nhanh: +${outcome.awardedXp} XP, +${outcome.awardedCoins} Xu • Lên Cấp ${outcome.newLevel}!`
+            : `🎉 Họp giao ban: +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu!`
+          : '📣 Toàn đội họp nhanh! (Đã nhận thưởng hôm nay)';
+      setHuddleToast(msg);
+      if (huddleToastTimerRef.current !== null) {
+        window.clearTimeout(huddleToastTimerRef.current);
+      }
+      huddleToastTimerRef.current = window.setTimeout(() => {
+        setHuddleToast(null);
+      }, 2800);
+    } catch {
+      // ignore if store not initialized
+    }
+  };
+
   const stopTouch = (e: React.PointerEvent) => e.stopPropagation();
 
   const totalRewardBadges = claimableQuestCount + claimableAchievementCount;
@@ -524,131 +601,179 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       </WebGlErrorBoundary>
 
       {/* Projected 2D Crisp Floating Money & Chat Overlay */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {overlayItems.map((item) => {
-          const badgeStyle =
-            item.tone === 'INCOME'
-              ? 'bg-emerald-600 text-white shadow-md'
-              : item.tone === 'EXPENSE'
-                ? 'bg-rose-500 text-white shadow-md'
-                : item.tone === 'TRANSFER'
-                  ? 'bg-blue-600 text-white shadow-md'
-                  : 'bg-white/95 text-slate-800 shadow-sm ring-1 ring-slate-200';
-          return (
-            <div
-              key={item.id}
-              ref={(el) => {
-                if (el) overlayElRefs.current.set(item.id, el);
-                else overlayElRefs.current.delete(item.id);
-              }}
-              className={`absolute left-0 top-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeStyle}`}
-            >
-              {item.text}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Top-Left Company Status Pill */}
-      <div
-        onPointerDown={stopTouch}
-        className="pointer-events-auto absolute left-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border-b-2 border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
-      >
-        <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-        <span>{companyState?.levelTitle ?? 'Small Office'}</span>
-        <span className="text-slate-300">•</span>
-        <span className="text-blue-700">{officeModifiers.effectiveMaxStaff} NV</span>
-      </div>
-
-      {/* Right-Side Simulation & Quest Controls (Touch-Isolated) */}
-      <div
-        onPointerDown={stopTouch}
-        className="pointer-events-auto absolute right-3 top-1.5 flex flex-col items-end gap-1.5"
-      >
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void openQuestsTab()}
-            aria-label="Mở nhiệm vụ"
-            className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-amber-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-amber-100 active:scale-95"
-          >
-            <Gift className="h-3.5 w-3.5 text-amber-500" />
-            <span>Nhiệm vụ</span>
-            {totalRewardBadges > 0 && (
-              <span className="h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSimSpeed(simSpeed === '1x' ? '2x' : '1x')}
-            className="inline-flex items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-blue-100 active:scale-95"
-          >
-            <FastForward className="h-3.5 w-3.5 text-transfer" />
-            <span>{simSpeed}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetView}
-            aria-label="Căn giữa văn phòng"
-            className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </button>
+      {!photoMode && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {overlayItems.map((item) => {
+            const badgeStyle =
+              item.tone === 'INCOME'
+                ? 'bg-emerald-600 text-white shadow-md'
+                : item.tone === 'EXPENSE'
+                  ? 'bg-rose-500 text-white shadow-md'
+                  : item.tone === 'TRANSFER'
+                    ? 'bg-blue-600 text-white shadow-md'
+                    : 'bg-white/95 text-slate-800 shadow-sm ring-1 ring-slate-200';
+            return (
+              <div
+                key={item.id}
+                ref={(el) => {
+                  if (el) overlayElRefs.current.set(item.id, el);
+                  else overlayElRefs.current.delete(item.id);
+                }}
+                className={`absolute left-0 top-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeStyle}`}
+              >
+                {item.text}
+              </div>
+            );
+          })}
         </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void cycleLightingMode()}
-            aria-label="Đổi ánh sáng ngày đêm"
-            className="inline-flex items-center gap-1 rounded-full border-b-2 border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-slate-100 active:scale-95"
-          >
-            {lightingIcon}
-            <span>{LIGHTING_MODE_LABELS[lightingMode]}</span>
-          </button>
-
-          {jobCount > 0 && (
-            <button
-              type="button"
-              onClick={handleSkip}
-              className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-              <span>Skip ({jobCount})</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Staff Profile Popover on Chibi Tap */}
-      {selectedStaff && (
-        <StaffProfilePopover
-          staff={selectedStaff}
-          hideBalance={hideBalance}
-          vipUnlocked={vipUnlocked}
-          onSelectAccessory={setStaffAccessory}
-          onOpenShop={() => {
-            setShopSubTab('SHOP');
-            setSelectedStaffId(null);
-            void setActiveTab('SHOP');
-          }}
-          onClose={() => setSelectedStaffId(null)}
-        />
       )}
 
-      {/* Bottom Hint */}
-      {!selectedStaff && (
-        <div
-          className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-medium ring-1 backdrop-blur-sm ${
-            lightCfg.isDarkTheme
-              ? 'bg-slate-900/75 text-slate-200 ring-slate-700/80'
-              : 'bg-white/80 text-slate-500 ring-slate-200/70'
-          }`}
+      {photoMode ? (
+        <button
+          type="button"
+          onPointerDown={stopTouch}
+          onClick={() => setPhotoMode(false)}
+          aria-label="Thoát chế độ chụp ảnh"
+          className="pointer-events-auto absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-3 py-1.5 text-xs font-bold text-white shadow-md ring-1 ring-white/25 backdrop-blur-md active:scale-95"
         >
-          Chạm nhân viên để xem hồ sơ • Vuốt & chụm để điều khiển
-        </div>
+          <EyeOff className="h-3.5 w-3.5" />
+          <span>Thoát chụp ảnh</span>
+        </button>
+      ) : (
+        <>
+          {/* Top-Left Company Status Pill */}
+          <div
+            onPointerDown={stopTouch}
+            className="pointer-events-auto absolute left-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border-b-2 border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+            <span>{companyState?.levelTitle ?? 'Small Office'}</span>
+            <span className="text-slate-300">•</span>
+            <span className="text-blue-700">{officeModifiers.effectiveMaxStaff} NV</span>
+          </div>
+
+          {huddleToast && (
+            <div className="pointer-events-none absolute left-1/2 top-12 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-emerald-300 backdrop-blur-sm">
+              {huddleToast}
+            </div>
+          )}
+
+          {/* Right-Side Simulation & Quest Controls (Touch-Isolated) */}
+          <div
+            onPointerDown={stopTouch}
+            className="pointer-events-auto absolute right-3 top-1.5 flex flex-col items-end gap-1.5"
+          >
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void openQuestsTab()}
+                aria-label="Mở nhiệm vụ"
+                className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-amber-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-amber-100 active:scale-95"
+              >
+                <Gift className="h-3.5 w-3.5 text-amber-500" />
+                <span>Nhiệm vụ</span>
+                {totalRewardBadges > 0 && (
+                  <span className="h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSimSpeed(simSpeed === '1x' ? '2x' : '1x')}
+                className="inline-flex items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-blue-100 active:scale-95"
+              >
+                <FastForward className="h-3.5 w-3.5 text-transfer" />
+                <span>{simSpeed}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetView}
+                aria-label="Căn giữa văn phòng"
+                className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStaffId(null);
+                  setPhotoMode(true);
+                }}
+                aria-label="Chế độ chụp ảnh 3D"
+                className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleDailyHuddle()}
+                aria-label="Họp giao ban hàng ngày"
+                className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-emerald-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-700 shadow-sm ring-1 ring-emerald-100 active:scale-95"
+              >
+                <Users className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Họp nhanh</span>
+                {!hasHuddledToday && (
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void cycleLightingMode()}
+                aria-label="Đổi ánh sáng ngày đêm"
+                className="inline-flex items-center gap-1 rounded-full border-b-2 border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-slate-100 active:scale-95"
+              >
+                {lightingIcon}
+                <span>{LIGHTING_MODE_LABELS[lightingMode]}</span>
+              </button>
+
+              {jobCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSkip}
+                  className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  <span>Skip ({jobCount})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Staff Profile Popover on Chibi Tap */}
+          {selectedStaff && (
+            <StaffProfilePopover
+              staff={selectedStaff}
+              hideBalance={hideBalance}
+              vipUnlocked={vipUnlocked}
+              onSelectAccessory={setStaffAccessory}
+              onOpenShop={() => {
+                setShopSubTab('SHOP');
+                setSelectedStaffId(null);
+                void setActiveTab('SHOP');
+              }}
+              onClose={() => setSelectedStaffId(null)}
+            />
+          )}
+
+          {/* Bottom Hint */}
+          {!selectedStaff && (
+            <div
+              className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-medium ring-1 backdrop-blur-sm ${
+                lightCfg.isDarkTheme
+                  ? 'bg-slate-900/75 text-slate-200 ring-slate-700/80'
+                  : 'bg-white/80 text-slate-500 ring-slate-200/70'
+              }`}
+            >
+              Chạm nhân viên để xem hồ sơ • Vuốt & chụm để điều khiển
+            </div>
+          )}
+        </>
       )}
     </section>
   );

@@ -26,7 +26,7 @@ try {
     Copy-Item $DebugSrc $DebugDest -Force
 
     $ReleaseSrc = Join-Path $ProjectRoot "android\app\build\outputs\apk\release\app-release.apk"
-    $ReleaseDest = Join-Path $ReleaseDir "MyLittleCompany-v1.3.1.apk"
+    $ReleaseDest = Join-Path $ReleaseDir "MyLittleCompany-v1.5.apk"
     Copy-Item $ReleaseSrc $ReleaseDest -Force
 
     $DebugMB = [math]::Round((Get-Item $DebugDest).Length / 1MB, 2)

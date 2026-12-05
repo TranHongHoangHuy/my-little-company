@@ -201,9 +201,9 @@ describe('v1.3 Part 5 & Part 6 — Achievements, Seasonal Shop, Staff Career & L
     expect(LIGHTING_PRESETS.DAY.fixturesLit).toBe(false);
   });
 
-  it('keeps A* paths clear across all 3 tiers when all 16 shop items are equipped and celebrates goals in 3D', () => {
+  it('keeps A* paths clear across all 3 tiers when all 20 shop items are equipped and celebrates goals in 3D', () => {
     const allItemIds = new Set(SHOP_CATALOG.map((i) => i.id));
-    expect(allItemIds.size).toBe(16);
+    expect(allItemIds.size).toBe(20);
 
     for (const [level, staffCount] of [
       [1, 5],

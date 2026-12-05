@@ -30,6 +30,10 @@ const ACCOUNT_SELECT_SQL = `
       - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'EXPENSE'), 0)
       + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.to_account_id = a.id AND t.type = 'TRANSFER'), 0)
       - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'TRANSFER'), 0)
+      - COALESCE((SELECT SUM(d.principal_amount) FROM debts d WHERE d.account_id = a.id AND d.type = 'LEND' AND d.is_archived = 0), 0)
+      + COALESCE((SELECT SUM(d.principal_amount) FROM debts d WHERE d.account_id = a.id AND d.type = 'BORROW' AND d.is_archived = 0), 0)
+      + COALESCE((SELECT SUM(dr.amount) FROM debt_repayments dr JOIN debts d ON d.id = dr.debt_id WHERE dr.account_id = a.id AND d.type = 'LEND' AND d.is_archived = 0), 0)
+      - COALESCE((SELECT SUM(dr.amount) FROM debt_repayments dr JOIN debts d ON d.id = dr.debt_id WHERE dr.account_id = a.id AND d.type = 'BORROW' AND d.is_archived = 0), 0)
     ) AS balance,
     COALESCE((SELECT SUM(g.current_amount) FROM saving_goals g WHERE g.account_id = a.id AND g.is_archived = 0), 0) AS allocated_goal_amount
   FROM accounts a
@@ -77,7 +81,15 @@ export class AccountService {
   }
 
   async getTotalSummary(): Promise<TotalSummary> {
-    const activeAccounts = await this.listAccounts(false);
+    const [activeAccounts, debtRows] = await Promise.all([
+      this.listAccounts(false),
+      this.driver.query<{ type: string; rem: number }>(
+        `SELECT type, COALESCE(SUM(MAX(0, principal_amount - repaid_amount)), 0) AS rem
+         FROM debts
+         WHERE is_settled = 0 AND is_archived = 0
+         GROUP BY type`
+      ),
+    ]);
     let totalAssets = 0;
     let cashBalance = 0;
     let digitalBalance = 0;
@@ -91,7 +103,22 @@ export class AccountService {
       }
     }
 
-    return { totalAssets, cashBalance, digitalBalance };
+    let totalReceivable = 0;
+    let totalPayable = 0;
+    for (const row of debtRows) {
+      if (row.type === 'LEND') totalReceivable = Number(row.rem ?? 0);
+      else if (row.type === 'BORROW') totalPayable = Number(row.rem ?? 0);
+    }
+
+    const netWorth = totalAssets + totalReceivable - totalPayable;
+    return {
+      totalAssets,
+      cashBalance,
+      digitalBalance,
+      totalReceivable,
+      totalPayable,
+      netWorth,
+    };
   }
 
   async createAccount(input: {

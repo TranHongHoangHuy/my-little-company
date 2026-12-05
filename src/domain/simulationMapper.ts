@@ -63,6 +63,7 @@ export function mapTransactionToOfficeJob(tx: TransactionRecord): OfficeJobEvent
     carryVisual,
     route,
     floatingText,
+    ...(tx.type === 'INCOME' ? { visitorKind: 'CLIENT' as const } : {}),
     createdAt: Date.now(),
   };
 }

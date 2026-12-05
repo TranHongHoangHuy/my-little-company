@@ -24,6 +24,7 @@ export function App() {
   const initError = useAppStore((s) => s.initError);
   const isLocked = useAppStore((s) => s.isLocked);
   const activeTab = useAppStore((s) => s.activeTab);
+  const photoMode = useAppStore((s) => s.photoMode);
   const quickAddOpen = useAppStore((s) => s.quickAddOpen);
   const initApp = useAppStore((s) => s.initApp);
   const lockApp = useAppStore((s) => s.lockApp);
@@ -87,10 +88,14 @@ export function App() {
     return <PinLockScreen />;
   }
 
+  const isOfficePhotoMode = photoMode && activeTab === 'OFFICE';
+
   return (
     <main className="mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
-      <TopHud />
-      {(activeTab === 'OFFICE' || activeTab === 'HISTORY') && <DueRecurringBanner />}
+      {!isOfficePhotoMode && <TopHud />}
+      {!isOfficePhotoMode && (activeTab === 'OFFICE' || activeTab === 'HISTORY') && (
+        <DueRecurringBanner />
+      )}
 
       <Suspense
         fallback={
@@ -116,7 +121,7 @@ export function App() {
       {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
       {activeTab === 'SETTINGS' && <SettingsScreen />}
 
-      <BottomNav />
+      {!isOfficePhotoMode && <BottomNav />}
       <QuickAddSheet />
     </main>
   );

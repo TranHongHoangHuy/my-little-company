@@ -163,6 +163,46 @@ export const SHOP_CATALOG: readonly ShopCatalogItem[] = [
     speedBonus: 0.08,
     staffBonus: 0,
   },
+  {
+    id: 'item_vip_red_carpet',
+    name: 'Thảm Đỏ Danh Dự Cổng Chào',
+    description: 'Thảm nhung đỏ viền vàng hoàng gia từ cổng chào dẫn vào sảnh chính, tăng +4% tốc độ.',
+    category: 'DECOR',
+    cost: 280,
+    requiredLevel: 5,
+    speedBonus: 0.04,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_koi_pond',
+    name: 'Hồ Cá Koi Phong Thủy Mini',
+    description: 'Tiểu cảnh hồ đá gỗ bách cùng đàn cá Koi bơi lượn sinh động, tăng +6% tốc độ.',
+    category: 'DECOR',
+    cost: 380,
+    requiredLevel: 6,
+    speedBonus: 0.06,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_entrepreneur_trophy',
+    name: 'Cúp Vàng Đế Chế Tài Chính',
+    description: 'Bệ đá cẩm thạch đen nâng cúp vàng đôi cánh danh giá, tăng +8% tốc độ.',
+    category: 'UPGRADE',
+    cost: 450,
+    requiredLevel: 6,
+    speedBonus: 0.08,
+    staffBonus: 0,
+  },
+  {
+    id: 'item_cyber_neon_treasury',
+    name: 'Dải Đèn Neon Ngân Quỹ Tương Lai',
+    description: 'Hệ thống đèn Neon Cyan & Magenta rực rỡ tại phòng Ngân quỹ, tăng +10% tốc độ.',
+    category: 'UPGRADE',
+    cost: 520,
+    requiredLevel: 7,
+    speedBonus: 0.1,
+    staffBonus: 0,
+  },
 ];
 
 interface UnlockedRow {
@@ -259,7 +299,7 @@ export class ShopService {
     return {
       equippedItemIds,
       effectiveMaxStaff: Math.min(10, baseMaxStaff + extraStaff),
-      equipmentSpeedFactor: 1 + Math.min(0.4, speedSum),
+      equipmentSpeedFactor: 1 + Math.min(0.55, speedSum),
     };
   }
 }

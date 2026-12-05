@@ -68,7 +68,7 @@ describe('Phase 1 Finance Engine & Company Progression (TDD)', () => {
     unsubscribe();
 
     const summary = await accounts.getTotalSummary();
-    expect(summary).toEqual({
+    expect(summary).toMatchObject({
       totalAssets: 14_965_000,
       cashBalance: 1_965_000,
       digitalBalance: 13_000_000,

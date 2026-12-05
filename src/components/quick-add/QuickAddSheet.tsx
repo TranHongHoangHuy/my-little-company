@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Delete, Plus, Trash2, X } from 'lucide-react';
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Delete,
+  Minus,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   addDaysIso,
   formatNumberInputDots,
@@ -13,21 +23,43 @@ import {
   CUSTOM_COLOR_OPTIONS,
   CUSTOM_ICON_OPTIONS,
 } from '../common/CategoryIcon';
+import {
+  applyKeypadAction,
+  createInitialKeypadState,
+  getDisplayAmount,
+  getEffectiveAmount,
+  getExpressionPreview,
+  hasPendingOperator,
+  type KeypadCalcState,
+} from './amountKeypadEngine';
 
-const MAX_VND = 999_999_999_999;
-
-const QUICK_CHIPS: Array<{ label: string; add?: number; zeros?: number; clear?: boolean }> = [
-  { label: '+10k', add: 10_000 },
-  { label: '+50k', add: 50_000 },
-  { label: '+100k', add: 100_000 },
-  { label: '+500k', add: 500_000 },
-  { label: '000', zeros: 3 },
-  { label: 'Xóa', clear: true },
+const QUICK_CHIPS: ReadonlyArray<{ label: string; amount: number }> = [
+  { label: '+10k', amount: 10_000 },
+  { label: '+50k', amount: 50_000 },
+  { label: '+100k', amount: 100_000 },
+  { label: '+500k', amount: 500_000 },
 ];
+
+const WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+function buildMonthCalendarCells(monthKey: string): Array<string | null> {
+  const [year, month] = monthKey.split('-').map(Number);
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const leadingBlanks = (firstDay.getUTCDay() + 6) % 7; // Monday = 0
+  const cells: Array<string | null> = [];
+  for (let i = 0; i < leadingBlanks; i++) cells.push(null);
+  for (let day = 1; day <= daysInMonth; day++) {
+    cells.push(`${monthKey}-${day.toString().padStart(2, '0')}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
 
 export function QuickAddSheet() {
   const isOpen = useAppStore((s) => s.quickAddOpen);
   const editingTx = useAppStore((s) => s.editingTransaction);
+  const presetDate = useAppStore((s) => s.quickAddPresetDate);
   const accounts = useAppStore((s) => s.accounts);
   const categories = useAppStore((s) => s.categories);
   const settings = useAppStore((s) => s.settings);
@@ -35,14 +67,17 @@ export function QuickAddSheet() {
   const saveTransaction = useAppStore((s) => s.saveTransaction);
   const removeTransaction = useAppStore((s) => s.removeTransaction);
   const createCategory = useAppStore((s) => s.createCategory);
+  const getNoteSuggestions = useAppStore((s) => s.getNoteSuggestions);
 
   const [txType, setTxType] = useState<TransactionType>('EXPENSE');
-  const [amount, setAmount] = useState<number>(0);
+  const [calcState, setCalcState] = useState<KeypadCalcState>(() => createInitialKeypadState(0));
   const [accountId, setAccountId] = useState<string>('acc_cash');
   const [toAccountId, setToAccountId] = useState<string>('acc_bank');
   const [categoryId, setCategoryId] = useState<string>('cat_exp_food');
   const [txDate, setTxDate] = useState<string>(getTodayIsoDate());
+  const [showMiniCalendar, setShowMiniCalendar] = useState(false);
   const [note, setNote] = useState<string>('');
+  const [noteSuggestions, setNoteSuggestions] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,10 +102,11 @@ export function QuickAddSheet() {
     setSubmitting(false);
     setShowNewCat(false);
     setNewCatName('');
+    setShowMiniCalendar(false);
 
     if (editingTx) {
       setTxType(editingTx.type);
-      setAmount(editingTx.amount);
+      setCalcState(createInitialKeypadState(editingTx.amount));
       setAccountId(editingTx.accountId);
       setToAccountId(
         editingTx.toAccountId ??
@@ -93,18 +129,42 @@ export function QuickAddSheet() {
       const defaultOtherAcc =
         accounts.find((a) => a.id !== defaultAcc)?.id ?? defaultAcc;
       setTxType('EXPENSE');
-      setAmount(0);
+      setCalcState(createInitialKeypadState(0));
       setAccountId(defaultAcc);
       setToAccountId(defaultOtherAcc);
       setCategoryId(settings.lastExpenseCategoryId);
-      setTxDate(getTodayIsoDate());
+      setTxDate(presetDate ?? getTodayIsoDate());
       setNote('');
     }
-  }, [isOpen, editingTx, accounts, settings]);
+  }, [isOpen, editingTx, presetDate, accounts, settings]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isOpen || txType === 'TRANSFER' || !categoryId) {
+      setNoteSuggestions([]);
+      return;
+    }
+    void getNoteSuggestions(categoryId, 6).then((items) => {
+      if (active) setNoteSuggestions(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, txType, categoryId, getNoteSuggestions]);
+
+  const calendarMonthKey = txDate.slice(0, 7);
+  const calendarCells = useMemo(
+    () => (showMiniCalendar ? buildMonthCalendarCells(calendarMonthKey) : []),
+    [showMiniCalendar, calendarMonthKey]
+  );
 
   if (!isOpen) return null;
 
   const activeCategories = txType === 'INCOME' ? incomeCategories : expenseCategories;
+  const displayAmount = getDisplayAmount(calcState);
+  const effectiveAmount = getEffectiveAmount(calcState);
+  const exprPreview = getExpressionPreview(calcState);
+  const pendingOp = hasPendingOperator(calcState);
 
   const handleTypeSwitch = (nextType: TransactionType) => {
     setTxType(nextType);
@@ -127,43 +187,14 @@ export function QuickAddSheet() {
     }
   };
 
-  const appendDigit = (digit: string) => {
+  const dispatchKeypad = (action: Parameters<typeof applyKeypadAction>[1]) => {
     setErrorMsg(null);
-    const next = Number(`${amount}${digit}`);
-    if (Number.isSafeInteger(next) && next <= MAX_VND) {
-      setAmount(next);
-    }
-  };
-
-  const backspace = () => {
-    setErrorMsg(null);
-    setAmount(Math.floor(amount / 10));
-  };
-
-  const handleQuickChip = (chip: (typeof QUICK_CHIPS)[number]) => {
-    setErrorMsg(null);
-    if (chip.clear) {
-      setAmount(0);
-      return;
-    }
-    if (chip.zeros) {
-      if (amount === 0) return;
-      const next = amount * 1000;
-      if (Number.isSafeInteger(next) && next <= MAX_VND) {
-        setAmount(next);
-      }
-      return;
-    }
-    if (chip.add) {
-      const next = amount + chip.add;
-      if (Number.isSafeInteger(next) && next <= MAX_VND) {
-        setAmount(next);
-      }
-    }
+    setCalcState((prev) => applyKeypadAction(prev, action));
   };
 
   const handleSave = async () => {
-    if (amount <= 0) {
+    const finalAmount = effectiveAmount;
+    if (finalAmount <= 0) {
       setErrorMsg('Vui lòng nhập số tiền lớn hơn 0 đ');
       return;
     }
@@ -177,7 +208,7 @@ export function QuickAddSheet() {
       await saveTransaction(
         {
           type: txType,
-          amount,
+          amount: finalAmount,
           categoryId: txType === 'TRANSFER' ? null : categoryId,
           accountId,
           toAccountId: txType === 'TRANSFER' ? toAccountId : null,
@@ -214,6 +245,7 @@ export function QuickAddSheet() {
       : txType === 'EXPENSE'
         ? 'text-expense'
         : 'text-transfer';
+  const [calYear, calMonth] = calendarMonthKey.split('-');
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end">
@@ -225,72 +257,88 @@ export function QuickAddSheet() {
         className="absolute inset-0 bg-slate-900/45 backdrop-blur-[1px]"
       />
 
-      {/* Bottom Sheet */}
+      {/* Ergonomic 3-Tier Bottom Sheet (Fixed Top + Scrollable Middle + Fixed 4x4 Numpad) */}
       <div
-        className="relative z-10 flex max-h-[88vh] w-full flex-col rounded-t-[28px] bg-white shadow-2xl"
-        style={{ paddingBottom: 'calc(var(--sab) + 10px)' }}
+        className="relative z-10 flex h-[90vh] max-h-[90vh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl"
+        style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}
       >
-        {/* Handle + Header */}
-        <div className="flex items-center justify-between px-4 pb-2 pt-3">
-          <div className="flex flex-1 gap-1 rounded-2xl bg-slate-100 p-1">
-            {(
-              [
-                { id: 'EXPENSE', label: 'Chi tiêu', activeClass: 'bg-expense text-white shadow-sm' },
-                { id: 'INCOME', label: 'Thu nhập', activeClass: 'bg-income text-white shadow-sm' },
-                { id: 'TRANSFER', label: 'Chuyển khoản', activeClass: 'bg-transfer text-white shadow-sm' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => handleTypeSwitch(tab.id)}
-                className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition ${
-                  txType === tab.id ? tab.activeClass : 'text-slate-600'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {/* TIER 1 — FIXED HEADER & AMOUNT DISPLAY */}
+        <div className="shrink-0 border-b border-slate-100 bg-white px-4 pb-2.5 pt-3">
+          <div className="flex items-center justify-between">
+            <div className="flex flex-1 gap-1 rounded-2xl bg-slate-100 p-1">
+              {(
+                [
+                  { id: 'EXPENSE', label: 'Chi tiêu', activeClass: 'bg-expense text-white shadow-sm' },
+                  { id: 'INCOME', label: 'Thu nhập', activeClass: 'bg-income text-white shadow-sm' },
+                  {
+                    id: 'TRANSFER',
+                    label: 'Chuyển khoản',
+                    activeClass: 'bg-transfer text-white shadow-sm',
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTypeSwitch(tab.id)}
+                  className={`flex-1 rounded-xl py-1.5 text-xs font-semibold transition ${
+                    txType === tab.id ? tab.activeClass : 'text-slate-600'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={closeQuickAdd}
+              aria-label="Đóng"
+              className="ml-2 rounded-full bg-slate-100 p-2 text-slate-500 active:scale-95"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={closeQuickAdd}
-            aria-label="Đóng"
-            className="ml-2 rounded-full bg-slate-100 p-2 text-slate-500 active:scale-95"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Scrollable body */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-4 pb-2">
-          {/* Amount Display */}
-          <div className="rounded-2xl bg-slate-50 px-3 py-2.5 text-right ring-1 ring-slate-200/80">
-            <div className={`text-3xl font-bold tracking-tight ${amountColor}`}>
-              {formatNumberInputDots(amount)}{' '}
+          {/* Fixed Large Amount Readout */}
+          <div className="mt-2.5 rounded-2xl bg-slate-50 px-3.5 py-2 text-right ring-1 ring-slate-200/80">
+            {exprPreview && (
+              <div
+                data-testid="keypad-expression-preview"
+                className="text-xs font-semibold text-slate-500"
+              >
+                {exprPreview}
+              </div>
+            )}
+            <div className={`text-3xl font-extrabold tracking-tight ${amountColor}`}>
+              {formatNumberInputDots(displayAmount)}{' '}
               <span className="text-lg font-semibold text-slate-500">đ</span>
             </div>
           </div>
 
           {/* Quick Amount Chips */}
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
             {QUICK_CHIPS.map((chip) => (
               <button
                 key={chip.label}
                 type="button"
-                onClick={() => handleQuickChip(chip)}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition active:scale-95 ${
-                  chip.clear
-                    ? 'bg-rose-50 text-expense ring-1 ring-rose-200'
-                    : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200/70'
-                }`}
+                onClick={() => dispatchKeypad({ type: 'QUICK_ADD', amount: chip.amount })}
+                className="shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200/70 transition active:scale-95"
               >
                 {chip.label}
               </button>
             ))}
           </div>
 
+          {errorMsg && (
+            <p className="mt-2 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-medium text-expense">
+              {errorMsg}
+            </p>
+          )}
+        </div>
+
+        {/* TIER 2 — INDEPENDENTLY SCROLLABLE MIDDLE OPTIONS */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           {/* Wallet Selector */}
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -494,90 +542,119 @@ export function QuickAddSheet() {
             </div>
           )}
 
-          {/* Date Stepper & Note */}
-          <div className="grid grid-cols-12 gap-2">
-            <div className="col-span-5 flex items-center justify-between rounded-2xl bg-slate-50 px-1.5 py-1.5 ring-1 ring-slate-200">
-              <button
-                type="button"
-                aria-label="Ngày trước"
-                onClick={() => setTxDate(addDaysIso(txDate, -1))}
-                className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="text-[11px] font-semibold text-slate-800">
-                {txDate === today ? 'Hôm nay' : txDate.slice(5).split('-').reverse().join('/')}
-              </span>
-              <button
-                type="button"
-                aria-label="Ngày sau"
-                onClick={() => setTxDate(addDaysIso(txDate, 1))}
-                className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+          {/* Smart Date Picker + Mini Calendar & Note Input */}
+          <div>
+            <div className="grid grid-cols-12 gap-2">
+              <div className="col-span-5 flex items-center justify-between rounded-2xl bg-slate-50 px-1 py-1.5 ring-1 ring-slate-200">
+                <button
+                  type="button"
+                  aria-label="Ngày trước"
+                  onClick={() => setTxDate(addDaysIso(txDate, -1))}
+                  className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMiniCalendar((v) => !v)}
+                  aria-label="Mở lịch chọn ngày"
+                  className="inline-flex items-center gap-1 rounded-xl px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 active:bg-slate-200"
+                >
+                  <CalendarDays className="h-3.5 w-3.5 text-transfer" />
+                  <span>
+                    {txDate === today ? 'Hôm nay' : txDate.slice(5).split('-').reverse().join('/')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Ngày sau"
+                  onClick={() => setTxDate(addDaysIso(txDate, 1))}
+                  className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Ghi chú ngắn..."
+                maxLength={120}
+                className="col-span-7 rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
+              />
             </div>
 
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Ghi chú ngắn..."
-              maxLength={120}
-              className="col-span-7 rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
-            />
-          </div>
+            {showMiniCalendar && (
+              <div className="mt-2 rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-700">
+                  <span>
+                    Lịch Tháng {Number(calMonth)}/{calYear}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxDate(today);
+                      setShowMiniCalendar(false);
+                    }}
+                    className="rounded-lg bg-white px-2 py-0.5 text-[10px] font-bold text-transfer ring-1 ring-slate-200"
+                  >
+                    Về hôm nay
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {WEEKDAY_HEADERS.map((wd) => (
+                    <div key={wd} className="text-[10px] font-semibold text-slate-400">
+                      {wd}
+                    </div>
+                  ))}
+                  {calendarCells.map((cellDate, idx) =>
+                    cellDate ? (
+                      <button
+                        key={cellDate}
+                        type="button"
+                        onClick={() => {
+                          setTxDate(cellDate);
+                          setShowMiniCalendar(false);
+                        }}
+                        className={`rounded-lg py-1 text-[11px] font-semibold transition active:scale-95 ${
+                          cellDate === txDate
+                            ? 'bg-slate-900 text-white'
+                            : cellDate === today
+                              ? 'bg-blue-50 text-transfer ring-1 ring-blue-200'
+                              : 'bg-white text-slate-700'
+                        }`}
+                      >
+                        {Number(cellDate.slice(8, 10))}
+                      </button>
+                    ) : (
+                      <div key={`blank_${idx}`} />
+                    )
+                  )}
+                </div>
+              </div>
+            )}
 
-          {errorMsg && (
-            <p className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-medium text-expense">
-              {errorMsg}
-            </p>
-          )}
-        </div>
-
-        {/* Built-in Fast Numpad + Save/Delete */}
-        <div className="border-t border-slate-100 bg-slate-50/80 px-4 pt-2.5">
-          <div className="grid grid-cols-4 gap-1.5">
-            {['1', '2', '3'].map((d) => (
-              <NumpadKey key={d} label={d} onClick={() => appendDigit(d)} />
-            ))}
-            <button
-              type="button"
-              onClick={backspace}
-              aria-label="Xóa một số"
-              className="flex h-11 items-center justify-center rounded-2xl bg-white text-slate-700 shadow-sm ring-1 ring-slate-200 active:scale-95"
-            >
-              <Delete className="h-5 w-5" />
-            </button>
-
-            {['4', '5', '6'].map((d) => (
-              <NumpadKey key={d} label={d} onClick={() => appendDigit(d)} />
-            ))}
-            <button
-              type="button"
-              onClick={() => appendDigit('0')}
-              className="flex h-11 items-center justify-center rounded-2xl bg-white text-base font-bold text-slate-800 shadow-sm ring-1 ring-slate-200 active:scale-95"
-            >
-              0
-            </button>
-
-            {['7', '8', '9'].map((d) => (
-              <NumpadKey key={d} label={d} onClick={() => appendDigit(d)} />
-            ))}
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleSave()}
-              className={`flex h-11 items-center justify-center rounded-2xl border-b-2 text-sm font-bold text-white shadow-sm transition active:translate-y-0.5 active:scale-95 disabled:opacity-60 ${
-                txType === 'INCOME'
-                  ? 'border-emerald-700 bg-gradient-to-br from-emerald-500 to-teal-600'
-                  : txType === 'EXPENSE'
-                    ? 'border-rose-700 bg-gradient-to-br from-rose-500 to-pink-600'
-                    : 'border-blue-700 bg-gradient-to-br from-blue-500 to-indigo-600'
-              }`}
-            >
-              {submitting ? '...' : 'Lưu'}
-            </button>
+            {/* 1-Tap Note Suggestions */}
+            {txType !== 'TRANSFER' && noteSuggestions.length > 0 && (
+              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                {noteSuggestions.map((sugg) => (
+                  <button
+                    key={sugg}
+                    type="button"
+                    onClick={() => setNote(sugg)}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 ${
+                      note === sugg
+                        ? 'bg-amber-100 text-amber-900 ring-1 ring-amber-300'
+                        : 'bg-slate-100 text-slate-600 ring-1 ring-slate-200/70'
+                    }`}
+                  >
+                    {sugg}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {editingTx && (
@@ -585,18 +662,118 @@ export function QuickAddSheet() {
               type="button"
               disabled={submitting}
               onClick={() => void handleDelete()}
-              className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-2xl py-2.5 text-xs font-bold transition active:scale-[0.99] ${
+              className={`flex w-full items-center justify-center gap-1.5 rounded-2xl py-2.5 text-xs font-bold transition active:scale-[0.99] ${
                 confirmDelete
                   ? 'bg-expense text-white'
                   : 'bg-rose-50 text-expense ring-1 ring-rose-200'
               }`}
             >
               <Trash2 className="h-4 w-4" />
-              <span>
-                {confirmDelete ? 'Bấm lần nữa để xác nhận Xóa' : 'Xóa giao dịch'}
-              </span>
+              <span>{confirmDelete ? 'Bấm lần nữa để xác nhận Xóa' : 'Xóa giao dịch'}</span>
             </button>
           )}
+        </div>
+
+        {/* TIER 3 — FIXED LARGE 4x4 ERGONOMIC KEYPAD AT BOTTOM */}
+        <div className="shrink-0 border-t border-slate-200 bg-slate-100/95 px-3 pt-2.5">
+          <div className="grid grid-cols-4 gap-2">
+            {/* Row 1: 1 | 2 | 3 | Backspace */}
+            {['1', '2', '3'].map((d) => (
+              <NumpadKey
+                key={d}
+                label={d}
+                onClick={() => dispatchKeypad({ type: 'DIGIT', digit: d })}
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() => dispatchKeypad({ type: 'BACKSPACE' })}
+              aria-label="Xóa một số"
+              className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-slate-300 bg-slate-200/90 text-slate-700 shadow-sm active:translate-y-0.5 active:bg-slate-300"
+            >
+              <Delete className="h-5 w-5" />
+            </button>
+
+            {/* Row 2: 4 | 5 | 6 | Lưu (or "=" when expression pending) */}
+            {['4', '5', '6'].map((d) => (
+              <NumpadKey
+                key={d}
+                label={d}
+                onClick={() => dispatchKeypad({ type: 'DIGIT', digit: d })}
+              />
+            ))}
+            {pendingOp ? (
+              <button
+                type="button"
+                aria-label="Tính kết quả"
+                onClick={() => dispatchKeypad({ type: 'EVALUATE' })}
+                className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-amber-700 bg-gradient-to-br from-amber-500 to-orange-500 text-2xl font-extrabold text-white shadow-sm transition active:translate-y-0.5 active:scale-95"
+              >
+                =
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSave()}
+                className={`flex h-[52px] items-center justify-center rounded-2xl border-b-2 text-base font-extrabold text-white shadow-sm transition active:translate-y-0.5 active:scale-95 disabled:opacity-60 ${
+                  txType === 'INCOME'
+                    ? 'border-emerald-700 bg-gradient-to-br from-emerald-500 to-teal-600'
+                    : txType === 'EXPENSE'
+                      ? 'border-rose-700 bg-gradient-to-br from-rose-500 to-pink-600'
+                      : 'border-blue-700 bg-gradient-to-br from-blue-500 to-indigo-600'
+                }`}
+              >
+                {submitting ? '...' : 'Lưu'}
+              </button>
+            )}
+
+            {/* Row 3: 7 | 8 | 9 | + */}
+            {['7', '8', '9'].map((d) => (
+              <NumpadKey
+                key={d}
+                label={d}
+                onClick={() => dispatchKeypad({ type: 'DIGIT', digit: d })}
+              />
+            ))}
+            <button
+              type="button"
+              aria-label="Cộng"
+              onClick={() => dispatchKeypad({ type: 'OPERATOR', operator: '+' })}
+              className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-blue-200 bg-blue-50 text-transfer shadow-sm active:translate-y-0.5 active:bg-blue-100"
+            >
+              <Plus className="h-5 w-5 stroke-[2.5]" />
+            </button>
+
+            {/* Row 4: C | 0 | 000 | - */}
+            <button
+              type="button"
+              aria-label="Xóa hết"
+              onClick={() => dispatchKeypad({ type: 'CLEAR' })}
+              className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-rose-200 bg-rose-50 text-base font-extrabold text-expense shadow-sm active:translate-y-0.5 active:bg-rose-100"
+            >
+              C
+            </button>
+            <NumpadKey
+              label="0"
+              onClick={() => dispatchKeypad({ type: 'DIGIT', digit: '0' })}
+            />
+            <button
+              type="button"
+              onClick={() => dispatchKeypad({ type: 'TRIPLE_ZERO' })}
+              className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-base font-extrabold text-slate-700 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
+            >
+              000
+            </button>
+            <button
+              type="button"
+              aria-label="Trừ"
+              onClick={() => dispatchKeypad({ type: 'OPERATOR', operator: '-' })}
+              className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-blue-200 bg-blue-50 text-transfer shadow-sm active:translate-y-0.5 active:bg-blue-100"
+            >
+              <Minus className="h-5 w-5 stroke-[2.5]" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -608,7 +785,7 @@ function NumpadKey({ label, onClick }: { label: string; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="flex h-11 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-base font-bold text-slate-900 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
+      className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-xl font-bold text-slate-900 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
     >
       {label}
     </button>

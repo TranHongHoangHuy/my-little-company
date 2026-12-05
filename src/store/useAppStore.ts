@@ -7,7 +7,9 @@ import { AchievementService } from '../domain/achievementService';
 import { BackupService } from '../domain/backupService';
 import { BudgetService } from '../domain/budgetService';
 import { CategoryService } from '../domain/categoryService';
+import { CfoInsightService } from '../domain/cfoInsightService';
 import { CompanyProgressionService } from '../domain/companyProgressionService';
+import { DebtService } from '../domain/debtService';
 import { getTodayIsoDate } from '../domain/formatters';
 import { LedgerService, type TransactionInput } from '../domain/ledgerService';
 import { PinSecurityService } from '../domain/pinSecurityService';
@@ -30,8 +32,13 @@ import type {
   Category,
   CategoryType,
   CeoReportCard,
+  CfoInsightSummary,
   CompanyState,
   DailyTransactionGroup,
+  DebtRepaymentRecord,
+  DebtSummary,
+  DebtType,
+  DebtView,
   LightingMode,
   MonthlyBudgetItem,
   MonthlyReport,
@@ -52,6 +59,7 @@ import type {
 
 export type AppTab = 'OFFICE' | 'HISTORY' | 'REPORTS' | 'SHOP' | 'SETTINGS';
 export type ShopSubTab = 'QUESTS' | 'ACHIEVEMENTS' | 'SHOP';
+export type ReportsSubTab = 'ANALYTICS' | 'DEBTS';
 export type SimSpeed = '1x' | '2x';
 
 export interface AppStoreState {
@@ -59,6 +67,7 @@ export interface AppStoreState {
   initError: string | null;
   activeTab: AppTab;
   shopSubTab: ShopSubTab;
+  reportsSubTab: ReportsSubTab;
   selectedMonthKey: string;
   historyAccountId: string | null;
   historySearchQuery: string;
@@ -77,6 +86,9 @@ export interface AppStoreState {
   sixMonthTrend: MonthlyTrendPoint[];
   ceoReportCard: CeoReportCard | null;
   budgets: MonthlyBudgetItem[];
+  debts: DebtView[];
+  debtSummary: DebtSummary;
+  cfoInsight: CfoInsightSummary | null;
   companyState: CompanyState | null;
   shopItems: ShopItemView[];
   quests: QuestItemView[];
@@ -92,15 +104,19 @@ export interface AppStoreState {
   isLocked: boolean;
 
   simSpeed: SimSpeed;
+  photoMode: boolean;
   floatingJobs: OfficeJobEvent[];
   quickAddOpen: boolean;
   editingTransaction: TransactionRecord | null;
+  quickAddPresetDate: string | null;
 
   initApp: (options?: { inMemory?: boolean; driverOverride?: ISqliteDriver }) => Promise<void>;
   closeAppDb: () => Promise<void>;
   setActiveTab: (tab: AppTab) => Promise<void>;
   setShopSubTab: (sub: ShopSubTab) => void;
   openQuestsTab: () => Promise<void>;
+  setReportsSubTab: (sub: ReportsSubTab) => void;
+  openDebtsTab: () => Promise<void>;
   setSelectedMonth: (monthKey: string) => Promise<void>;
   setHistoryFilter: (filter: { accountId?: string | null; searchQuery?: string }) => Promise<void>;
   toggleHideBalance: () => Promise<void>;
@@ -108,12 +124,14 @@ export interface AppStoreState {
   setLightingMode: (mode: LightingMode) => Promise<void>;
   cycleLightingMode: () => Promise<LightingMode>;
   setSimSpeed: (speed: SimSpeed) => void;
+  setPhotoMode: (enabled: boolean) => void;
   subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
   dismissFloatingJob: (jobId: string) => void;
   skipAllJobs: () => void;
 
-  openQuickAdd: (tx?: TransactionRecord | null) => void;
+  openQuickAdd: (tx?: TransactionRecord | null, presetDate?: string | null) => void;
   closeQuickAdd: () => void;
+  getNoteSuggestions: (categoryId: string, limit?: number) => Promise<string[]>;
 
   saveTransaction: (input: TransactionInput, editId?: string) => Promise<TransactionRecord>;
   removeTransaction: (id: string) => Promise<void>;
@@ -205,6 +223,26 @@ export interface AppStoreState {
   claimQuest: (questKey: string) => Promise<RewardOutcome>;
   claimAchievement: (achievementId: string) => Promise<RewardOutcome>;
   setStaffAccessory: (staffId: string, accessory: StaffAccessory | null) => Promise<void>;
+  triggerDailyHuddle: () => Promise<RewardOutcome>;
+
+  createDebt: (input: {
+    type: DebtType;
+    personName: string;
+    principalAmount: number;
+    accountId: string;
+    openedDate?: string;
+    dueDate?: string | null;
+    note?: string;
+  }) => Promise<DebtView>;
+  recordDebtRepayment: (input: {
+    debtId: string;
+    amount: number;
+    accountId?: string;
+    repayDate?: string;
+    note?: string;
+  }) => Promise<{ debt: DebtView; justSettled: boolean; reward: RewardOutcome | null }>;
+  removeDebt: (id: string) => Promise<void>;
+  getDebtRepayments: (debtId: string) => Promise<DebtRepaymentRecord[]>;
 
   setupPin: (pin: string) => Promise<void>;
   verifyAndUnlockPin: (pin: string) => Promise<boolean>;
@@ -227,6 +265,8 @@ interface ServiceContainer {
   ledger: LedgerService;
   reports: ReportService;
   budgets: BudgetService;
+  debts: DebtService;
+  cfo: CfoInsightService;
   progression: CompanyProgressionService;
   shop: ShopService;
   quests: QuestService;
@@ -288,6 +328,9 @@ export function createAppStore() {
         ceoReportCard,
         historyGroups,
         budgets,
+        debts,
+        debtSummary,
+        cfoInsight,
         companyState,
         shopItems,
         quests,
@@ -315,6 +358,9 @@ export function createAppStore() {
           searchQuery: historySearchQuery || undefined,
         }),
         svc.budgets.getMonthlyBudgets(selectedMonthKey),
+        svc.debts.listDebts(false),
+        svc.debts.getSummary(),
+        svc.cfo.getMonthlyInsight(selectedMonthKey),
         svc.progression.getState(),
         svc.shop.listItems(),
         svc.quests.listQuests(),
@@ -349,6 +395,9 @@ export function createAppStore() {
         ceoReportCard,
         historyGroups,
         budgets,
+        debts,
+        debtSummary,
+        cfoInsight,
         companyState,
         shopItems,
         quests,
@@ -368,6 +417,7 @@ export function createAppStore() {
       initError: null,
       activeTab: 'OFFICE',
       shopSubTab: 'QUESTS',
+      reportsSubTab: 'ANALYTICS',
       selectedMonthKey: currentMonth,
       historyAccountId: null,
       historySearchQuery: '',
@@ -379,13 +429,29 @@ export function createAppStore() {
       savingGoals: [],
       recurringTemplates: [],
       dueRecurringTemplates: [],
-      totalSummary: { totalAssets: 0, cashBalance: 0, digitalBalance: 0 },
+      totalSummary: {
+        totalAssets: 0,
+        cashBalance: 0,
+        digitalBalance: 0,
+        totalReceivable: 0,
+        totalPayable: 0,
+        netWorth: 0,
+      },
       currentMonthReport: null,
       historyGroups: [],
       selectedMonthReport: null,
       sixMonthTrend: [],
       ceoReportCard: null,
       budgets: [],
+      debts: [],
+      debtSummary: {
+        totalReceivable: 0,
+        totalPayable: 0,
+        activeLendCount: 0,
+        activeBorrowCount: 0,
+        overdueCount: 0,
+      },
+      cfoInsight: null,
       companyState: null,
       shopItems: [],
       quests: [],
@@ -401,9 +467,11 @@ export function createAppStore() {
       isLocked: false,
 
       simSpeed: '1x',
+      photoMode: false,
       floatingJobs: [],
       quickAddOpen: false,
       editingTransaction: null,
+      quickAddPresetDate: null,
 
       initApp: async (options) => {
         if (services) return;
@@ -419,6 +487,8 @@ export function createAppStore() {
           const recurring = new RecurringService(db.driver, ledger);
           const reports = new ReportService(db.driver);
           const budgets = new BudgetService(db.driver);
+          const debts = new DebtService(db.driver, progression, bus);
+          const cfo = new CfoInsightService(db.driver, accounts);
           const shop = new ShopService(db.driver, progression);
           const quests = new QuestService(db.driver, progression);
           const achievements = new AchievementService(db.driver, progression);
@@ -441,6 +511,8 @@ export function createAppStore() {
             ledger,
             reports,
             budgets,
+            debts,
+            cfo,
             progression,
             shop,
             quests,
@@ -473,7 +545,16 @@ export function createAppStore() {
         services.unsubBus();
         await services.db.close();
         services = null;
-        set({ isReady: false });
+        set({
+          isReady: false,
+          activeTab: 'OFFICE',
+          shopSubTab: 'QUESTS',
+          reportsSubTab: 'ANALYTICS',
+          photoMode: false,
+          quickAddOpen: false,
+          editingTransaction: null,
+          quickAddPresetDate: null,
+        });
       },
 
       refreshAll: async () => {
@@ -482,7 +563,7 @@ export function createAppStore() {
 
       setActiveTab: async (tab) => {
         soundManager.playTap();
-        set({ activeTab: tab });
+        set({ activeTab: tab, photoMode: false });
         if (tab === 'REPORTS' && services) {
           const thisMonthKey = getTodayIsoDate().slice(0, 7);
           const outcome = await services.progression.rewardMonthlyReportView(thisMonthKey);
@@ -503,7 +584,17 @@ export function createAppStore() {
         const { claimableQuestCount, claimableAchievementCount } = get();
         const targetSubTab: ShopSubTab =
           claimableQuestCount === 0 && claimableAchievementCount > 0 ? 'ACHIEVEMENTS' : 'QUESTS';
-        set({ activeTab: 'SHOP', shopSubTab: targetSubTab });
+        set({ activeTab: 'SHOP', shopSubTab: targetSubTab, photoMode: false });
+      },
+
+      setReportsSubTab: (sub) => {
+        soundManager.playTap();
+        set({ reportsSubTab: sub });
+      },
+
+      openDebtsTab: async () => {
+        soundManager.playTap();
+        set({ activeTab: 'REPORTS', reportsSubTab: 'DEBTS', photoMode: false });
       },
 
       setSelectedMonth: async (monthKey) => {
@@ -573,6 +664,10 @@ export function createAppStore() {
       },
 
       setSimSpeed: (speed) => set({ simSpeed: speed }),
+      setPhotoMode: (enabled) => {
+        soundManager.playTap();
+        set({ photoMode: enabled });
+      },
       subscribeSimulationJobs: (listener) => {
         if (!services) return () => {};
         return services.bus.subscribe(listener);
@@ -583,11 +678,13 @@ export function createAppStore() {
         })),
       skipAllJobs: () => set({ floatingJobs: [] }),
 
-      openQuickAdd: (tx = null) => {
+      openQuickAdd: (tx = null, presetDate = null) => {
         soundManager.playTap();
         set({
+          photoMode: false,
           quickAddOpen: true,
           editingTransaction: tx,
+          quickAddPresetDate: presetDate,
         });
       },
 
@@ -595,7 +692,13 @@ export function createAppStore() {
         set({
           quickAddOpen: false,
           editingTransaction: null,
+          quickAddPresetDate: null,
         }),
+
+      getNoteSuggestions: async (categoryId, limit = 6) => {
+        if (!services || !categoryId) return [];
+        return services.cfo.getNoteSuggestions(categoryId, limit);
+      },
 
       saveTransaction: async (input, editId) => {
         const svc = requireServices();
@@ -608,7 +711,7 @@ export function createAppStore() {
         else if (input.type === 'EXPENSE') soundManager.playPaperOut();
         else soundManager.playStamp();
 
-        set({ quickAddOpen: false, editingTransaction: null });
+        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
         await loadAllData();
 
         const nextLevel = get().companyState?.level ?? 1;
@@ -622,7 +725,7 @@ export function createAppStore() {
         const svc = requireServices();
         await svc.ledger.deleteTransaction(id);
         soundManager.playTap();
-        set({ quickAddOpen: false, editingTransaction: null });
+        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
         await loadAllData();
       },
 
@@ -799,6 +902,44 @@ export function createAppStore() {
         await svc.staffStats.setCustomAccessory(staffId, accessory);
         soundManager.playTap();
         await loadAllData();
+      },
+
+      triggerDailyHuddle: async () => {
+        const svc = requireServices();
+        const outcome = await svc.progression.rewardDailyHuddle(getTodayIsoDate());
+        if (outcome.leveledUp) soundManager.playLevelUp();
+        else if (outcome.awardedCoins > 0) soundManager.playCoinIn();
+        else soundManager.playTap();
+        await loadAllData();
+        return outcome;
+      },
+
+      createDebt: async (input) => {
+        const svc = requireServices();
+        const created = await svc.debts.createDebt(input);
+        soundManager.playStamp();
+        await loadAllData();
+        return created;
+      },
+
+      recordDebtRepayment: async (input) => {
+        const svc = requireServices();
+        const res = await svc.debts.recordRepayment(input);
+        soundManager.playCoinIn();
+        await loadAllData();
+        return res;
+      },
+
+      removeDebt: async (id) => {
+        const svc = requireServices();
+        await svc.debts.deleteDebt(id);
+        soundManager.playTap();
+        await loadAllData();
+      },
+
+      getDebtRepayments: async (debtId) => {
+        const svc = requireServices();
+        return svc.debts.listRepayments(debtId);
       },
 
       setupPin: async (pin) => {

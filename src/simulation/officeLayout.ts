@@ -118,6 +118,8 @@ export interface OfficeTierLayout {
     ceoDesk: Vec2;
     midAutumnDecor: Vec2;
     christmasTree: Vec2;
+    koiPond: Vec2;
+    entrepreneurTrophy: Vec2;
   };
   obstacles: ObstacleRect[];
 }
@@ -381,6 +383,8 @@ export function buildOfficeTierLayout(
   const ceoDesk = { x: halfWidth - 1.35, z: -0.22 };
   const midAutumnDecor = { x: -halfWidth + 1.25, z: 0.72 };
   const christmasTree = { x: 3.85, z: 0.74 };
+  const koiPond = { x: -2.45, z: 0.78 };
+  const entrepreneurTrophy = { x: -3.95, z: 0.78 };
 
   const jobStationSlots: OfficeTierLayout['jobStationSlots'] = {
     RECEPTION_DESK: [
@@ -592,6 +596,26 @@ export function buildOfficeTierLayout(
     });
   }
 
+  if (equippedItems.has('item_koi_pond')) {
+    obstacles.push({
+      id: 'koi_pond',
+      minX: koiPond.x - 0.46,
+      maxX: koiPond.x + 0.46,
+      minZ: koiPond.z - 0.34,
+      maxZ: crossHalfDepth,
+    });
+  }
+
+  if (equippedItems.has('item_entrepreneur_trophy')) {
+    obstacles.push({
+      id: 'entrepreneur_trophy',
+      minX: entrepreneurTrophy.x - 0.36,
+      maxX: entrepreneurTrophy.x + 0.36,
+      minZ: entrepreneurTrophy.z - 0.34,
+      maxZ: crossHalfDepth,
+    });
+  }
+
   for (const ws of workstations) {
     if (ws.kind === 'RECEPTION_COUNTER') continue;
     obstacles.push({
@@ -661,6 +685,8 @@ export function buildOfficeTierLayout(
       ceoDesk,
       midAutumnDecor,
       christmasTree,
+      koiPond,
+      entrepreneurTrophy,
     },
     obstacles,
   };

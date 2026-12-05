@@ -24,6 +24,9 @@ export interface TotalSummary {
   totalAssets: number;
   cashBalance: number;
   digitalBalance: number;
+  totalReceivable?: number;
+  totalPayable?: number;
+  netWorth?: number;
 }
 
 export interface Category {
@@ -116,6 +119,7 @@ export interface CompanyState {
   lastRewardDate: string | null;
   dailyTxRewardCount: number;
   lastReportRewardMonth: string | null;
+  lastHuddleDate?: string | null;
 }
 
 export interface RewardOutcome {
@@ -143,6 +147,7 @@ export interface OfficeJobEvent {
     text: string;
     tone: TransactionType;
   };
+  visitorKind?: 'CLIENT' | 'PARTNER';
   createdAt: number;
 }
 
@@ -292,4 +297,74 @@ export interface StaffStatView {
   defaultAccessory: StaffAccessory;
   customAccessory: StaffAccessory | null;
   effectiveAccessory: StaffAccessory;
+}
+
+export type DebtType = 'LEND' | 'BORROW';
+
+export interface DebtRepaymentRecord {
+  id: string;
+  debtId: string;
+  amount: number;
+  accountId: string;
+  accountName: string;
+  repayDate: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface DebtView {
+  id: string;
+  type: DebtType;
+  personName: string;
+  principalAmount: number;
+  repaidAmount: number;
+  remainingAmount: number;
+  progressPct: number;
+  accountId: string;
+  accountName: string;
+  openedDate: string;
+  dueDate: string | null;
+  isOverdue: boolean;
+  note: string;
+  isSettled: boolean;
+  settledAt: string | null;
+  isArchived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DebtSummary {
+  totalReceivable: number;
+  totalPayable: number;
+  activeLendCount: number;
+  activeBorrowCount: number;
+  overdueCount: number;
+}
+
+export type CfoAdvisoryTone = 'GOOD' | 'WARN' | 'DANGER';
+
+export interface CfoAdvisoryItem {
+  id: string;
+  tone: CfoAdvisoryTone;
+  title: string;
+  detail: string;
+}
+
+export interface CfoInsightSummary {
+  monthKey: string;
+  remainingDays: number;
+  safeToSpendToday: number;
+  discretionaryPoolRemaining: number;
+  dailyBurnRate: number;
+  upcomingRecurringExpense: number;
+  upcomingRecurringIncome: number;
+  projectedMonthEndNet: number;
+  spikingCategories: Array<{
+    categoryId: string;
+    categoryName: string;
+    currentAmount: number;
+    prev3MonthAvg: number;
+    increasePct: number;
+  }>;
+  advisories: CfoAdvisoryItem[];
 }

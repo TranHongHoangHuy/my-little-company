@@ -257,10 +257,10 @@ export function ShopAndQuestsScreen() {
               onClaim={(k) => void handleClaim(k)}
             />
 
-            {/* 5-Level Roadmap */}
+            {/* Company Level Roadmap */}
             <div className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200/80">
               <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                Lộ trình 5 Cấp độ Công ty
+                Lộ trình {COMPANY_LEVELS.length} Cấp độ Công ty
               </h4>
               <div className="space-y-1.5">
                 {COMPANY_LEVELS.map((lvl) => {

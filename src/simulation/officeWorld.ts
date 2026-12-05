@@ -1,7 +1,12 @@
+import { formatVnd } from '../domain/formatters';
 import type {
   CarryVisual,
+  CfoInsightSummary,
+  DebtSummary,
+  MonthlyReport,
   OfficeJobEvent,
   RoomId,
+  SavingGoalView,
   StaffAccessory,
   TransactionType,
 } from '../domain/types';
@@ -234,13 +239,84 @@ export interface AgentSnapshot {
     | 'QUEUED_BREAK'
     | 'RESTING'
     | 'CHATTING'
-    | 'CELEBRATING';
+    | 'CELEBRATING'
+    | 'GO_HUDDLE'
+    | 'HUDDLING';
   idleTimer: number;
   breakBubble: string;
   targetBreakId: BreakFacilityId | null;
   breakSlotRole: 'PRIMARY' | 'QUEUE' | null;
+  huddleSlot?: ActionSlot | null;
   stuckTimer: number;
   repathCooldown: number;
+}
+
+export interface VisitorAgent extends AgentSnapshot {
+  visitorKind: 'CLIENT' | 'PARTNER';
+  visitorPhase: 'ARRIVING' | 'GREETING' | 'LEAVING';
+  visitorTimer: number;
+  receptionSlot: ActionSlot;
+  exitPos: Vec2;
+}
+
+export interface HuddleQuoteContext {
+  cfoInsight?: CfoInsightSummary | null;
+  currentMonthReport?: MonthlyReport | null;
+  savingGoals?: SavingGoalView[];
+  debtSummary?: DebtSummary | null;
+  hideBalance?: boolean;
+}
+
+export function buildSmartHuddleQuotes(ctx: HuddleQuoteContext): string[] {
+  const quotes: string[] = [];
+
+  const topSpike = ctx.cfoInsight?.spikingCategories?.[0];
+  if (topSpike) {
+    quotes.push(`⚠️ ${topSpike.categoryName} tăng +${topSpike.increasePct}%!`);
+  }
+
+  const overdueCount = ctx.debtSummary?.overdueCount ?? 0;
+  const activeLendCount = ctx.debtSummary?.activeLendCount ?? 0;
+  if (overdueCount > 0) {
+    quotes.push(`⏰ Có ${overdueCount} khoản nợ quá hạn!`);
+  } else if (activeLendCount > 0) {
+    quotes.push(`📋 Còn ${activeLendCount} khoản cho vay chờ thu!`);
+  }
+
+  if (ctx.currentMonthReport) {
+    if (ctx.currentMonthReport.netSavings > 0) {
+      quotes.push('📈 Tháng này tiết kiệm dương rồi!');
+    } else if (
+      ctx.currentMonthReport.totalExpense > ctx.currentMonthReport.totalIncome &&
+      ctx.currentMonthReport.totalExpense > 0
+    ) {
+      quotes.push('🛡️ Chi đang vượt thu, giữ kỷ luật!');
+    }
+  }
+
+  const activeHighGoal = ctx.savingGoals?.find((g) => !g.completed && g.progressPct >= 50);
+  const completedGoal = ctx.savingGoals?.find((g) => g.completed);
+  if (activeHighGoal) {
+    quotes.push(`🎯 Hũ ${activeHighGoal.name} đạt ${activeHighGoal.progressPct}%!`);
+  } else if (completedGoal) {
+    quotes.push('🏆 Đã có hũ tiết kiệm cán đích!');
+  }
+
+  if (ctx.cfoInsight && ctx.cfoInsight.safeToSpendToday > 0) {
+    quotes.push(
+      ctx.hideBalance
+        ? '💡 Hạn mức hôm nay vẫn an toàn!'
+        : `💡 Nay tiêu an toàn ${formatVnd(ctx.cfoInsight.safeToSpendToday)}!`
+    );
+  }
+
+  quotes.push(
+    '💪 Sẵn sàng duyệt sổ sách hôm nay!',
+    '☕ Tinh thần toàn công ty 100%!',
+    '🚀 Quyết tâm bứt phá tài chính!'
+  );
+
+  return quotes;
 }
 
 export interface FloatingWorldLabel {
@@ -335,6 +411,7 @@ function buildStagesFromEvent(event: OfficeJobEvent): JobStage[] {
 
 export class OfficeSimulationWorld {
   public agents: AgentSnapshot[] = [];
+  public visitors: VisitorAgent[] = [];
   public pendingQueue: OfficeJobEvent[] = [];
   public floatingLabels: FloatingWorldLabel[] = [];
   public sparkleBursts: SparkleBurst[] = [];
@@ -354,6 +431,7 @@ export class OfficeSimulationWorld {
 
   private maxStaff = 5;
   private rngState = 1337;
+  private visitorSeq = 0;
   private jobSlotClaims = new Map<string, { station: JobStationKey; slotIndex: number }>();
   private breakReservations = new Map<
     BreakFacilityId,
@@ -401,6 +479,7 @@ export class OfficeSimulationWorld {
       breakBubble: '☕',
       targetBreakId: null,
       breakSlotRole: null,
+      huddleSlot: null,
       stuckTimer: 0,
       repathCooldown: 0,
     };
@@ -423,6 +502,7 @@ export class OfficeSimulationWorld {
 
   private releaseAgentReservations(agent: AgentSnapshot): void {
     this.jobSlotClaims.delete(agent.profile.id);
+    agent.huddleSlot = null;
     if (agent.targetBreakId) {
       const res = this.breakReservations.get(agent.targetBreakId);
       if (res) {
@@ -553,6 +633,106 @@ export class OfficeSimulationWorld {
     }
   }
 
+  triggerTeamHuddle(quotes: string[]): void {
+    const safeQuotes = quotes.length > 0 ? quotes : ['💪 Tinh thần toàn công ty 100%!'];
+    this.sparkleBursts.push({
+      id: `spk_huddle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      x: 0,
+      y: 1.15,
+      z: 0,
+      age: 0,
+      ttl: 1.8,
+    });
+
+    const idleAgents = this.agents.filter((a) => !a.activeJob);
+    const circleTotal = Math.min(6, idleAgents.length);
+
+    idleAgents.forEach((agent, idx) => {
+      this.releaseAgentReservations(agent);
+      agent.chatBubble = safeQuotes[idx % safeQuotes.length];
+
+      if (idx < 6 && circleTotal > 0) {
+        const angle = (idx / circleTotal) * Math.PI * 2;
+        const slotX = Math.cos(angle) * 0.85;
+        const slotZ = Math.sin(angle) * 0.85;
+        const facingY = Math.atan2(-slotX, -slotZ);
+        agent.huddleSlot = { x: slotX, z: slotZ, facingY };
+        agent.idleMode = 'GO_HUDDLE';
+        agent.stuckTimer = 0;
+        agent.waypoints = findPathToPoint(
+          { x: agent.x, z: agent.z },
+          { x: slotX, z: slotZ },
+          this.layout
+        );
+      } else {
+        agent.idleMode = 'CELEBRATING';
+        agent.animState = 'CELEBRATE';
+        agent.idleTimer = 3.2;
+      }
+    });
+  }
+
+  private spawnVisitor(kind: 'CLIENT' | 'PARTNER', tier: OfficeJobEvent['tier']): void {
+    if (this.visitors.length >= 2) return;
+    const slotIdx = this.visitorSeq % 2;
+    this.visitorSeq += 1;
+
+    const exitPos: Vec2 = {
+      x: slotIdx === 0 ? 0.38 : -0.38,
+      z: this.layout.halfDepth - 0.18,
+    };
+    const receptionSlot: ActionSlot = {
+      x: -2.12,
+      z: slotIdx === 0 ? 4.42 : 3.28,
+      facingY: -Math.PI / 2,
+    };
+
+    const isPartner = kind === 'PARTNER';
+    const profile: StaffProfile = {
+      id: `visitor_${Date.now()}_${this.visitorSeq}`,
+      name: isPartner ? 'Đối tác' : 'Khách VIP',
+      department: 'RECEPTION',
+      homeStation: 'EXIT',
+      shirtColor: '#F8FAFC',
+      vestColor: isPartner ? '#334155' : slotIdx === 0 ? '#0F766E' : '#9F1239',
+      tieColor: isPartner ? '#FBBF24' : '#F59E0B',
+      bottomColor: '#0F172A',
+      hairColor: isPartner ? '#26201D' : '#4B2E22',
+      hairStyle: slotIdx === 1 && !isPartner ? 'bob' : 'parted',
+      hasGlasses: false,
+      isFemale: !isPartner && slotIdx === 1,
+      accessory: isPartner ? 'sunglasses' : slotIdx === 0 ? 'bowtie' : 'hairclip',
+    };
+
+    this.visitors.push({
+      profile,
+      x: exitPos.x,
+      z: exitPos.z,
+      rotationY: Math.PI,
+      animState: 'CARRY_WALK',
+      animPhase: slotIdx * 0.7,
+      carriedItem: isPartner || tier === 'LARGE' ? 'SUITCASE_CASH' : 'DIGITAL_DOC',
+      carryStacks: 1,
+      approvalProgress: null,
+      chatBubble: isPartner ? '🤝 Đối tác' : '💼 Khách hàng',
+      activeJob: null,
+      waypoints: findPathToPoint(exitPos, receptionSlot, this.layout),
+      idleMode: 'AT_DESK',
+      idleTimer: 0,
+      breakBubble: '💼',
+      targetBreakId: null,
+      breakSlotRole: null,
+      huddleSlot: null,
+      stuckTimer: 0,
+      repathCooldown: 0,
+      visitorKind: kind,
+      visitorPhase: 'ARRIVING',
+      visitorTimer: 0,
+      receptionSlot,
+      exitPos,
+    });
+  }
+
   setModifiers(
     effectiveMaxStaff: number,
     speedFactor: number,
@@ -581,6 +761,9 @@ export class OfficeSimulationWorld {
   }
 
   enqueueJob(event: OfficeJobEvent): void {
+    if (event.visitorKind) {
+      this.spawnVisitor(event.visitorKind, event.tier);
+    }
     this.pendingQueue.push(event);
     this.dispatchJobs();
   }
@@ -594,9 +777,17 @@ export class OfficeSimulationWorld {
   }
 
   get isAllIdle(): boolean {
+    const anyHuddleOrCelebrate = this.agents.some(
+      (a) =>
+        a.idleMode === 'GO_HUDDLE' ||
+        a.idleMode === 'HUDDLING' ||
+        a.idleMode === 'CELEBRATING'
+    );
     return (
       this.pendingQueue.length === 0 &&
       this.activeJobCount === 0 &&
+      this.visitors.length === 0 &&
+      !anyHuddleOrCelebrate &&
       this.floatingLabels.length === 0 &&
       this.sparkleBursts.length === 0 &&
       this.vaultBounceAmplitude < 0.01 &&
@@ -725,6 +916,8 @@ export class OfficeSimulationWorld {
       eventsToComplete.push(this.pendingQueue.shift()!);
     }
 
+    this.visitors = [];
+
     for (const evt of eventsToComplete) {
       const finalRoom = evt.route[evt.route.length - 1] ?? 'TREASURY';
       this.emitCompletionEffects(evt, roomToStation(finalRoom), finalRoom);
@@ -783,6 +976,77 @@ export class OfficeSimulationWorld {
         this.stepAgentIdle(agent, i, neighbors, walkSpeed, dt, simDt);
       }
     }
+
+    this.stepVisitors(walkSpeed, dt, simDt);
+  }
+
+  private stepVisitors(walkSpeed: number, dt: number, simDt: number): void {
+    if (this.visitors.length === 0) return;
+    const remaining: VisitorAgent[] = [];
+
+    for (let i = 0; i < this.visitors.length; i++) {
+      const v = this.visitors[i];
+      v.animPhase += simDt;
+
+      if (v.visitorPhase === 'GREETING') {
+        v.rotationY = v.receptionSlot.facingY;
+        v.animState = 'STAMP';
+        v.visitorTimer -= simDt;
+        if (v.visitorTimer <= 0) {
+          v.visitorPhase = 'LEAVING';
+          v.chatBubble = '✨ Cảm ơn!';
+          v.stuckTimer = 0;
+          v.waypoints = findPathToPoint({ x: v.x, z: v.z }, v.exitPos, this.layout);
+        }
+        remaining.push(v);
+        continue;
+      }
+
+      const neighbors: NeighborAgentInfo[] = [];
+      for (const a of this.agents) {
+        neighbors.push({
+          x: a.x,
+          z: a.z,
+          isMoving: a.animState === 'WALK' || a.animState === 'CARRY_WALK',
+          isSeated: a.activeJob === null && a.idleMode === 'AT_DESK',
+        });
+      }
+      for (let j = 0; j < this.visitors.length; j++) {
+        if (i === j) continue;
+        const other = this.visitors[j];
+        neighbors.push({ x: other.x, z: other.z, isMoving: true, isSeated: false });
+      }
+
+      const goal = v.visitorPhase === 'ARRIVING' ? v.receptionSlot : v.exitPos;
+      const move = this.moveAgentToward(v, v.waypoints, goal, neighbors, walkSpeed * 0.9, dt);
+      v.animState = v.carriedItem ? 'CARRY_WALK' : 'WALK';
+
+      if (move.arrived) {
+        if (v.waypoints.length > 1) {
+          v.waypoints.shift();
+          v.stuckTimer = 0;
+          remaining.push(v);
+        } else if (v.visitorPhase === 'ARRIVING') {
+          v.waypoints = [];
+          v.stuckTimer = 0;
+          v.x = v.receptionSlot.x;
+          v.z = v.receptionSlot.z;
+          v.rotationY = v.receptionSlot.facingY;
+          v.visitorPhase = 'GREETING';
+          v.visitorTimer = 1.35;
+          v.carriedItem = null;
+          v.carryStacks = 0;
+          v.animState = 'STAMP';
+          v.chatBubble = v.visitorKind === 'PARTNER' ? '🤝 Ký kết!' : '💼 Giao dịch!';
+          remaining.push(v);
+        }
+        // If LEAVING and arrived at final exit waypoint, omit from `remaining` to despawn cleanly
+      } else {
+        remaining.push(v);
+      }
+    }
+
+    this.visitors = remaining;
   }
 
   private moveAgentToward(
@@ -1011,11 +1275,46 @@ export class OfficeSimulationWorld {
   ): void {
     const ws = this.getWorkstationForAgent(agentIndex);
 
-    if (agent.idleMode === 'CELEBRATING') {
+    if (agent.idleMode === 'CELEBRATING' || agent.idleMode === 'HUDDLING') {
       agent.animState = 'CELEBRATE';
+      if (agent.idleMode === 'HUDDLING' && agent.huddleSlot) {
+        agent.rotationY = agent.huddleSlot.facingY;
+      }
       agent.idleTimer -= simDt;
       if (agent.idleTimer <= 0) {
         this.sendAgentHome(agent, agentIndex);
+      }
+      return;
+    }
+
+    if (agent.idleMode === 'GO_HUDDLE') {
+      const targetSlot = agent.huddleSlot ?? ws.seatPos;
+      const move = this.moveAgentToward(
+        agent,
+        agent.waypoints,
+        targetSlot,
+        neighbors,
+        walkSpeed * 0.95,
+        dt
+      );
+      agent.animState = 'WALK';
+
+      if (move.arrived) {
+        if (agent.waypoints.length > 1) {
+          agent.waypoints.shift();
+          agent.stuckTimer = 0;
+        } else {
+          agent.waypoints = [];
+          agent.stuckTimer = 0;
+          agent.x = targetSlot.x;
+          agent.z = targetSlot.z;
+          if (agent.huddleSlot) {
+            agent.rotationY = agent.huddleSlot.facingY;
+          }
+          agent.idleMode = 'HUDDLING';
+          agent.animState = 'CELEBRATE';
+          agent.idleTimer = 2.8;
+        }
       }
       return;
     }

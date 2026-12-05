@@ -2,7 +2,7 @@ import type { ISqliteDriver } from '../db/types';
 import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 
 export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
-export const BACKUP_SCHEMA_VERSION = 2;
+export const BACKUP_SCHEMA_VERSION = 3;
 
 interface BackupPayload {
   format: string;
@@ -56,6 +56,7 @@ interface BackupPayload {
     last_reward_date: string | null;
     daily_tx_reward_count: number;
     last_report_reward_month: string | null;
+    last_huddle_date?: string | null;
   };
   unlockedItems: Array<{
     item_id: string;
@@ -111,6 +112,31 @@ interface BackupPayload {
     handled_volume: number;
     custom_accessory: string | null;
   }>;
+  debts?: Array<{
+    id: string;
+    type: string;
+    person_name: string;
+    principal_amount: number;
+    repaid_amount: number;
+    account_id: string;
+    opened_date: string;
+    due_date: string | null;
+    note: string;
+    is_settled: number;
+    settled_at: string | null;
+    is_archived: number;
+    created_at: string;
+    updated_at: string;
+  }>;
+  debtRepayments?: Array<{
+    id: string;
+    debt_id: string;
+    amount: number;
+    account_id: string;
+    repay_date: string;
+    note: string;
+    created_at: string;
+  }>;
   appSettings: Array<{ key: string; value: string }>;
 }
 
@@ -143,6 +169,8 @@ export class BackupService {
       recurringTemplates,
       achievementsUnlocked,
       staffStats,
+      debts,
+      debtRepayments,
       settingsRows,
     ] = await Promise.all([
       this.driver.query<BackupPayload['accounts'][number]>(
@@ -158,7 +186,7 @@ export class BackupService {
         'SELECT id, category_id, month_key, limit_amount FROM budgets'
       ),
       this.driver.query<BackupPayload['companyState']>(
-        'SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month FROM company_state WHERE id = 1'
+        'SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month, last_huddle_date FROM company_state WHERE id = 1'
       ),
       this.driver.query<BackupPayload['unlockedItems'][number]>(
         'SELECT item_id, unlocked_at, equipped FROM unlocked_items'
@@ -177,6 +205,12 @@ export class BackupService {
       ),
       this.driver.query<NonNullable<BackupPayload['staffStats']>[number]>(
         'SELECT staff_id, handled_count, handled_volume, custom_accessory FROM staff_stats'
+      ),
+      this.driver.query<NonNullable<BackupPayload['debts']>[number]>(
+        'SELECT id, type, person_name, principal_amount, repaid_amount, account_id, opened_date, due_date, note, is_settled, settled_at, is_archived, created_at, updated_at FROM debts'
+      ),
+      this.driver.query<NonNullable<BackupPayload['debtRepayments']>[number]>(
+        'SELECT id, debt_id, amount, account_id, repay_date, note, created_at FROM debt_repayments'
       ),
       this.driver.query<{ key: string; value: string }>(
         'SELECT key, value FROM app_settings'
@@ -201,6 +235,7 @@ export class BackupService {
         last_reward_date: null,
         daily_tx_reward_count: 0,
         last_report_reward_month: null,
+        last_huddle_date: null,
       },
       unlockedItems,
       questsProgress,
@@ -208,6 +243,8 @@ export class BackupService {
       recurringTemplates,
       achievementsUnlocked,
       staffStats,
+      debts,
+      debtRepayments,
       appSettings,
     };
 
@@ -226,7 +263,10 @@ export class BackupService {
       throw new Error('Dữ liệu sao lưu không hợp lệ');
     }
     const data = parsed as Partial<BackupPayload>;
-    if (data.format !== BACKUP_FORMAT || (data.schemaVersion !== 1 && data.schemaVersion !== 2)) {
+    if (
+      data.format !== BACKUP_FORMAT ||
+      (data.schemaVersion !== 1 && data.schemaVersion !== 2 && data.schemaVersion !== 3)
+    ) {
       throw new Error('Tệp sao lưu không phải định dạng hợp lệ của My Little Company');
     }
     if (!Array.isArray(data.accounts) || data.accounts.length === 0) {
@@ -326,6 +366,37 @@ export class BackupService {
       }
     }
 
+    const debtIds = new Set<string>();
+    for (const d of data.debts ?? []) {
+      if (
+        !d.id ||
+        !d.person_name ||
+        !['LEND', 'BORROW'].includes(d.type) ||
+        !Number.isSafeInteger(d.principal_amount) ||
+        d.principal_amount <= 0 ||
+        !Number.isSafeInteger(d.repaid_amount) ||
+        d.repaid_amount < 0 ||
+        !accountIds.has(d.account_id) ||
+        !isValidIsoDate(d.opened_date)
+      ) {
+        throw new Error('Dữ liệu sổ công nợ trong bản sao lưu không hợp lệ');
+      }
+      debtIds.add(d.id);
+    }
+
+    for (const dr of data.debtRepayments ?? []) {
+      if (
+        !dr.id ||
+        !debtIds.has(dr.debt_id) ||
+        !accountIds.has(dr.account_id) ||
+        !Number.isSafeInteger(dr.amount) ||
+        dr.amount <= 0 ||
+        !isValidIsoDate(dr.repay_date)
+      ) {
+        throw new Error('Dữ liệu lịch sử thu/trả nợ trong bản sao lưu không hợp lệ');
+      }
+    }
+
     return data as BackupPayload;
   }
 
@@ -337,6 +408,8 @@ export class BackupService {
     await this.driver.transaction(async () => {
       await this.driver.run('DELETE FROM transactions');
       await this.driver.run('DELETE FROM budgets');
+      await this.driver.run('DELETE FROM debt_repayments');
+      await this.driver.run('DELETE FROM debts');
       await this.driver.run('DELETE FROM saving_goals');
       await this.driver.run('DELETE FROM recurring_templates');
       await this.driver.run('DELETE FROM achievements_unlocked');
@@ -432,16 +505,17 @@ export class BackupService {
       const cs = data.companyState;
       await this.driver.run(
         `UPDATE company_state
-         SET level = ?, xp = ?, coins = ?, streak_days = ?, last_reward_date = ?, daily_tx_reward_count = ?, last_report_reward_month = ?
+         SET level = ?, xp = ?, coins = ?, streak_days = ?, last_reward_date = ?, daily_tx_reward_count = ?, last_report_reward_month = ?, last_huddle_date = ?
          WHERE id = 1`,
         [
-          Math.min(5, Math.max(1, cs.level)),
+          Math.min(7, Math.max(1, cs.level)),
           Math.max(0, cs.xp),
           Math.max(0, cs.coins),
           Math.max(0, cs.streak_days ?? 0),
           cs.last_reward_date ?? null,
           Math.max(0, cs.daily_tx_reward_count ?? 0),
           cs.last_report_reward_month ?? null,
+          cs.last_huddle_date ?? null,
         ]
       );
 
@@ -517,6 +591,47 @@ export class BackupService {
         await this.driver.run(
           'INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory) VALUES (?, ?, ?, ?)',
           [st.staff_id, st.handled_count ?? 0, st.handled_volume ?? 0, st.custom_accessory ?? null]
+        );
+      }
+
+      for (const d of data.debts ?? []) {
+        await this.driver.run(
+          `INSERT INTO debts
+           (id, type, person_name, principal_amount, repaid_amount, account_id, opened_date, due_date, note, is_settled, settled_at, is_archived, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            d.id,
+            d.type,
+            d.person_name,
+            d.principal_amount,
+            d.repaid_amount ?? 0,
+            d.account_id,
+            d.opened_date,
+            d.due_date ?? null,
+            d.note ?? '',
+            d.is_settled ? 1 : 0,
+            d.settled_at ?? null,
+            d.is_archived ? 1 : 0,
+            d.created_at ?? new Date().toISOString(),
+            d.updated_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      for (const dr of data.debtRepayments ?? []) {
+        await this.driver.run(
+          `INSERT INTO debt_repayments
+           (id, debt_id, amount, account_id, repay_date, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            dr.id,
+            dr.debt_id,
+            dr.amount,
+            dr.account_id,
+            dr.repay_date,
+            dr.note ?? '',
+            dr.created_at ?? new Date().toISOString(),
+          ]
         );
       }
 

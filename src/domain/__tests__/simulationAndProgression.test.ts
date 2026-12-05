@@ -105,13 +105,15 @@ describe('CompanyProgressionService levels & rewards', () => {
     await db.close();
   });
 
-  it('resolves all 5 company levels at exact XP thresholds', () => {
+  it('resolves all 7 company levels at exact XP thresholds', () => {
     expect(resolveLevelFromXp(0)).toEqual(COMPANY_LEVELS[0]);
     expect(resolveLevelFromXp(149).level).toBe(1);
     expect(resolveLevelFromXp(150).level).toBe(2);
     expect(resolveLevelFromXp(400).level).toBe(3);
     expect(resolveLevelFromXp(800).level).toBe(4);
     expect(resolveLevelFromXp(1500).level).toBe(5);
+    expect(resolveLevelFromXp(2600).level).toBe(6);
+    expect(resolveLevelFromXp(4000).level).toBe(7);
   });
 
   it('rejects invalid date or monthKey formats', async () => {
@@ -119,12 +121,19 @@ describe('CompanyProgressionService levels & rewards', () => {
     await expect(progression.rewardMonthlyReportView('2026-13')).rejects.toThrow();
   });
 
-  it('sets nextLevelXp to null at Level 5 Headquarters', async () => {
+  it('sets nextLevelXp at Level 5 and sets nextLevelXp to null at Level 7 Financial Empire', async () => {
     await db.driver.run('UPDATE company_state SET level = 5, xp = 1600 WHERE id = 1');
-    const state = await progression.getState();
-    expect(state.level).toBe(5);
-    expect(state.levelTitle).toBe('Headquarters');
-    expect(state.nextLevelXp).toBeNull();
-    expect(state.maxStaff).toBe(10);
+    const state5 = await progression.getState();
+    expect(state5.level).toBe(5);
+    expect(state5.levelTitle).toBe('Headquarters');
+    expect(state5.nextLevelXp).toBe(2600);
+    expect(state5.maxStaff).toBe(10);
+
+    await db.driver.run('UPDATE company_state SET level = 7, xp = 4200 WHERE id = 1');
+    const state7 = await progression.getState();
+    expect(state7.level).toBe(7);
+    expect(state7.levelTitle).toBe('Financial Empire');
+    expect(state7.nextLevelXp).toBeNull();
+    expect(state7.maxStaff).toBe(10);
   });
 });

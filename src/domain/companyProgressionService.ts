@@ -8,6 +8,8 @@ export const COMPANY_LEVELS: readonly CompanyLevelInfo[] = [
   { level: 3, title: 'Medium Office', minXp: 400, maxStaff: 8 },
   { level: 4, title: 'Modern Office', minXp: 800, maxStaff: 10 },
   { level: 5, title: 'Headquarters', minXp: 1500, maxStaff: 10 },
+  { level: 6, title: 'Regional Tower', minXp: 2600, maxStaff: 10 },
+  { level: 7, title: 'Financial Empire', minXp: 4000, maxStaff: 10 },
 ];
 
 export const DAILY_TX_REWARD_CAP = 5;
@@ -17,6 +19,8 @@ export const STREAK_BONUS_XP = 10;
 export const STREAK_BONUS_COINS = 5;
 export const REPORT_REWARD_XP = 25;
 export const REPORT_REWARD_COINS = 20;
+export const HUDDLE_REWARD_XP = 20;
+export const HUDDLE_REWARD_COINS = 25;
 
 interface CompanyStateRow {
   level: number;
@@ -26,6 +30,7 @@ interface CompanyStateRow {
   last_reward_date: string | null;
   daily_tx_reward_count: number;
   last_report_reward_month: string | null;
+  last_huddle_date: string | null;
 }
 
 export function resolveLevelFromXp(xp: number): CompanyLevelInfo {
@@ -43,7 +48,7 @@ export class CompanyProgressionService {
 
   private async getRow(): Promise<CompanyStateRow> {
     const rows = await this.driver.query<CompanyStateRow>(
-      `SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month
+      `SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month, last_huddle_date
        FROM company_state WHERE id = 1`
     );
     if (rows.length === 0) {
@@ -69,6 +74,7 @@ export class CompanyProgressionService {
       lastRewardDate: row.last_reward_date,
       dailyTxRewardCount: Number(row.daily_tx_reward_count),
       lastReportRewardMonth: row.last_report_reward_month,
+      lastHuddleDate: row.last_huddle_date ?? null,
     };
   }
 
@@ -183,6 +189,48 @@ export class CompanyProgressionService {
       return {
         awardedXp: REPORT_REWARD_XP,
         awardedCoins: REPORT_REWARD_COINS,
+        dailyCapReached: false,
+        leveledUp: nextLevel > prevLevel,
+        newLevel: nextLevel,
+        streakBonusAwarded: false,
+      };
+    });
+  }
+
+  async rewardDailyHuddle(todayIso: string): Promise<RewardOutcome> {
+    if (!isValidIsoDate(todayIso)) {
+      throw new Error(`Ngày họp nhanh không hợp lệ: ${todayIso}`);
+    }
+
+    return this.driver.transaction(async () => {
+      const row = await this.getRow();
+      const prevLevel = Number(row.level);
+
+      if (row.last_huddle_date === todayIso) {
+        return {
+          awardedXp: 0,
+          awardedCoins: 0,
+          dailyCapReached: true,
+          leveledUp: false,
+          newLevel: prevLevel,
+          streakBonusAwarded: false,
+        };
+      }
+
+      const nextXp = Number(row.xp) + HUDDLE_REWARD_XP;
+      const nextCoins = Number(row.coins) + HUDDLE_REWARD_COINS;
+      const nextLevel = resolveLevelFromXp(nextXp).level;
+
+      await this.driver.run(
+        `UPDATE company_state
+         SET level = ?, xp = ?, coins = ?, last_huddle_date = ?
+         WHERE id = 1`,
+        [nextLevel, nextXp, nextCoins, todayIso]
+      );
+
+      return {
+        awardedXp: HUDDLE_REWARD_XP,
+        awardedCoins: HUDDLE_REWARD_COINS,
         dailyCapReached: false,
         leveledUp: nextLevel > prevLevel,
         newLevel: nextLevel,

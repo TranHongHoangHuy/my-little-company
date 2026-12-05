@@ -58,6 +58,7 @@ export function OfficeRoomsMesh({
   const headrestRefs = useRef<Array<THREE.Group | null>>([]);
   const goalBarRefs = useRef<Array<THREE.Mesh | null>>([]);
   const goalCrownRef = useRef<THREE.Group>(null);
+  const koiSwimRef = useRef<THREE.Group>(null);
 
   const floorTextures = useMemo(() => buildOfficeFloorTextures(), []);
 
@@ -99,7 +100,7 @@ export function OfficeRoomsMesh({
     return [];
   }, [activeLayout.tier]);
 
-  useFrame(() => {
+  useFrame((_, rawDt) => {
     // 1. Vault Cash Shelf spring bounce + stack count visibility
     if (vaultShelfRef.current) {
       const bounce =
@@ -194,6 +195,11 @@ export function OfficeRoomsMesh({
       if (anyGoalCompleted) {
         goalCrownRef.current.rotation.y += 0.02;
       }
+    }
+
+    // 6. Animate Koi fish swimming gently in Koi Pond when equipped
+    if (koiSwimRef.current && world.equippedItems.has('item_koi_pond')) {
+      koiSwimRef.current.rotation.y += Math.min(0.08, rawDt) * 0.9;
     }
   });
 
@@ -1221,6 +1227,189 @@ export function OfficeRoomsMesh({
             />
           </mesh>
         ))}
+      </group>
+
+      {/* 10. VIP Honor Red & Gold Carpet from Entrance Canopy */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_vip_red_carpet'] = el;
+        }}
+        visible={false}
+      >
+        <mesh position={[0, 0.055, (halfDepth + 1.65) / 2]}>
+          <boxGeometry args={[1.64, 0.014, halfDepth - 1.85]} />
+          <meshStandardMaterial color="#FBBF24" roughness={0.55} />
+        </mesh>
+        <mesh position={[0, 0.059, (halfDepth + 1.65) / 2]}>
+          <boxGeometry args={[1.36, 0.014, halfDepth - 1.98]} />
+          <meshStandardMaterial color="#B91C1C" roughness={0.88} />
+        </mesh>
+        <mesh position={[0, 0.066, halfDepth - 1.45]} rotation={[-Math.PI / 2, 0, Math.PI / 4]}>
+          <ringGeometry args={[0.16, 0.28, 4]} />
+          <meshStandardMaterial color="#FDE047" emissive="#F59E0B" emissiveIntensity={0.25} />
+        </mesh>
+        {/* Golden Crown Crest on Entrance Canopy */}
+        <mesh position={[0, 1.54, halfDepth + 0.16]}>
+          <octahedronGeometry args={[0.14, 0]} />
+          <meshStandardMaterial
+            color="#FDE047"
+            emissive="#F59E0B"
+            emissiveIntensity={0.75 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+      </group>
+
+      {/* 11. Feng Shui Mini Koi Pond in West Cross-Corridor */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_koi_pond'] = el;
+        }}
+        position={[props.koiPond.x, 0.05, props.koiPond.z]}
+        visible={false}
+      >
+        <mesh position={[0, 0.12, 0]}>
+          <boxGeometry args={[0.9, 0.24, 0.66]} />
+          <meshStandardMaterial color="#57534E" roughness={0.72} />
+        </mesh>
+        <mesh position={[0, 0.21, 0]}>
+          <boxGeometry args={[0.78, 0.1, 0.54]} />
+          <meshStandardMaterial color="#78350F" roughness={0.68} />
+        </mesh>
+        {/* Glowing Pond Water */}
+        <mesh position={[0, 0.255, 0]}>
+          <boxGeometry args={[0.72, 0.03, 0.48]} />
+          <meshStandardMaterial
+            color="#38BDF8"
+            emissive="#0284C7"
+            emissiveIntensity={0.45 * lightCfg.lampEmissiveBoost}
+            transparent
+            opacity={0.85}
+            roughness={0.2}
+          />
+        </mesh>
+        {/* Corner Rocks & Lotus Leaf */}
+        <mesh position={[-0.28, 0.28, -0.16]}>
+          <dodecahedronGeometry args={[0.09, 0]} />
+          <meshStandardMaterial color="#94A3B8" />
+        </mesh>
+        <mesh position={[0.26, 0.28, 0.14]}>
+          <dodecahedronGeometry args={[0.08, 0]} />
+          <meshStandardMaterial color="#64748B" />
+        </mesh>
+        <mesh position={[-0.08, 0.275, 0.06]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.11, 12]} />
+          <meshStandardMaterial color="#16A34A" />
+        </mesh>
+        <mesh position={[-0.08, 0.31, 0.06]}>
+          <sphereGeometry args={[0.045, 8, 8]} />
+          <meshStandardMaterial color="#F472B6" emissive="#EC4899" emissiveIntensity={0.22} />
+        </mesh>
+        {/* Swimming Koi Fish Group */}
+        <group ref={koiSwimRef} position={[0, 0.265, 0]}>
+          <mesh position={[0.2, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+            <capsuleGeometry args={[0.028, 0.08, 4, 8]} />
+            <meshStandardMaterial color="#F97316" emissive="#EA580C" emissiveIntensity={0.25} />
+          </mesh>
+          <mesh position={[-0.16, 0, 0.12]} rotation={[0, -0.6, 0]}>
+            <capsuleGeometry args={[0.025, 0.075, 4, 8]} />
+            <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.25} />
+          </mesh>
+          <mesh position={[-0.06, 0, -0.16]} rotation={[0, 2.2, 0]}>
+            <capsuleGeometry args={[0.024, 0.07, 4, 8]} />
+            <meshStandardMaterial color="#EF4444" emissive="#DC2626" emissiveIntensity={0.22} />
+          </mesh>
+        </group>
+      </group>
+
+      {/* 12. Financial Empire Golden Trophy Pedestal */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_entrepreneur_trophy'] = el;
+        }}
+        position={[props.entrepreneurTrophy.x, 0.05, props.entrepreneurTrophy.z]}
+        visible={false}
+      >
+        <mesh position={[0, 0.34, 0]}>
+          <boxGeometry args={[0.68, 0.68, 0.62]} />
+          <meshStandardMaterial color="#0F172A" roughness={0.42} />
+        </mesh>
+        <mesh position={[0, 0.7, 0]}>
+          <boxGeometry args={[0.74, 0.06, 0.68]} />
+          <meshStandardMaterial color="#FBBF24" emissive="#D97706" emissiveIntensity={0.25} />
+        </mesh>
+        {/* Golden Cup & Wings */}
+        <mesh position={[0, 0.84, 0]}>
+          <cylinderGeometry args={[0.14, 0.18, 0.18, 12]} />
+          <meshStandardMaterial color="#D97706" metalness={0.35} roughness={0.3} />
+        </mesh>
+        <mesh position={[0, 1.06, 0]}>
+          <cylinderGeometry args={[0.2, 0.1, 0.28, 12]} />
+          <meshStandardMaterial color="#FBBF24" emissive="#F59E0B" emissiveIntensity={0.3} />
+        </mesh>
+        {[-0.22, 0.22].map((wx, idx) => (
+          <mesh key={`wing_${idx}`} position={[wx, 1.08, 0]} rotation={[0, 0, idx === 0 ? 0.35 : -0.35]}>
+            <boxGeometry args={[0.12, 0.26, 0.05]} />
+            <meshStandardMaterial color="#FDE047" emissive="#F59E0B" emissiveIntensity={0.35} />
+          </mesh>
+        ))}
+        <mesh position={[0, 1.32, 0]}>
+          <octahedronGeometry args={[0.13, 0]} />
+          <meshStandardMaterial
+            color="#FDE047"
+            emissive="#FBBF24"
+            emissiveIntensity={0.85 * lightCfg.lampEmissiveBoost}
+          />
+        </mesh>
+        {lightCfg.fixturesLit && (
+          <mesh position={[0, 0.74, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.32, 16]} />
+            <meshBasicMaterial color="#FDE047" transparent opacity={0.26} />
+          </mesh>
+        )}
+      </group>
+
+      {/* 13. Cyber Neon Treasury Lighting Strips */}
+      <group
+        ref={(el) => {
+          upgradeRefs.current['item_cyber_neon_treasury'] = el;
+        }}
+        visible={false}
+      >
+        {/* Twin Neon Light Bars on Treasury North Wall */}
+        <mesh position={[(activeLayout.spineHalfWidth + halfWidth) / 2, 1.82, -halfDepth + 0.05]}>
+          <boxGeometry args={[halfWidth - activeLayout.spineHalfWidth - 0.6, 0.06, 0.06]} />
+          <meshStandardMaterial
+            color="#22D3EE"
+            emissive="#06B6D4"
+            emissiveIntensity={1.15 * lightCfg.screenEmissiveBoost}
+          />
+        </mesh>
+        <mesh position={[(activeLayout.spineHalfWidth + halfWidth) / 2, 1.72, -halfDepth + 0.05]}>
+          <boxGeometry args={[halfWidth - activeLayout.spineHalfWidth - 0.9, 0.045, 0.05]} />
+          <meshStandardMaterial
+            color="#F472B6"
+            emissive="#EC4899"
+            emissiveIntensity={1.0 * lightCfg.screenEmissiveBoost}
+          />
+        </mesh>
+        {/* Floor Cyan Neon Track in front of Server Racks */}
+        <mesh position={[4.35, 0.056, props.serverRacks[0].z + 0.46]}>
+          <boxGeometry args={[3.7, 0.02, 0.08]} />
+          <meshStandardMaterial
+            color="#22D3EE"
+            emissive="#06B6D4"
+            emissiveIntensity={0.95 * lightCfg.screenEmissiveBoost}
+          />
+        </mesh>
+        {/* Overhead Neon Crown Strip on Cable Bridge */}
+        <mesh position={[4.35, 1.84, props.serverRacks[0].z + 0.1]}>
+          <boxGeometry args={[3.5, 0.05, 0.05]} />
+          <meshStandardMaterial
+            color="#E879F9"
+            emissive="#D946EF"
+            emissiveIntensity={0.95 * lightCfg.screenEmissiveBoost}
+          />
+        </mesh>
       </group>
 
       {/* Keep reference consistency for counter top accent on Reception Counter when desk lamp unlocked */}

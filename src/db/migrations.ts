@@ -1,6 +1,6 @@
 import type { ISqliteDriver } from './types';
 
-export const LATEST_SCHEMA_VERSION = 2;
+export const LATEST_SCHEMA_VERSION = 3;
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -60,13 +60,14 @@ CREATE TABLE IF NOT EXISTS budgets (
 
 CREATE TABLE IF NOT EXISTS company_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 5),
+  level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 7),
   xp INTEGER NOT NULL DEFAULT 0,
   coins INTEGER NOT NULL DEFAULT 100,
   streak_days INTEGER NOT NULL DEFAULT 0,
   last_reward_date TEXT NULL,
   daily_tx_reward_count INTEGER NOT NULL DEFAULT 0,
-  last_report_reward_month TEXT NULL
+  last_report_reward_month TEXT NULL,
+  last_huddle_date TEXT NULL
 );
 
 CREATE TABLE IF NOT EXISTS unlocked_items (
@@ -179,6 +180,77 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
       await driver.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [2, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 3) {
+    const csCols = await driver.query<{ name: string }>('PRAGMA table_info(company_state)');
+    const hasHuddleCol = csCols.some((c) => c.name === 'last_huddle_date');
+
+    await driver.transaction(async () => {
+      if (!hasHuddleCol) {
+        await driver.exec(`
+          CREATE TABLE company_state_v3 (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 7),
+            xp INTEGER NOT NULL DEFAULT 0,
+            coins INTEGER NOT NULL DEFAULT 100,
+            streak_days INTEGER NOT NULL DEFAULT 0,
+            last_reward_date TEXT NULL,
+            daily_tx_reward_count INTEGER NOT NULL DEFAULT 0,
+            last_report_reward_month TEXT NULL,
+            last_huddle_date TEXT NULL
+          );
+          INSERT INTO company_state_v3 (
+            id, level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month, last_huddle_date
+          )
+          SELECT
+            id, level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month, NULL
+          FROM company_state;
+          DROP TABLE company_state;
+          ALTER TABLE company_state_v3 RENAME TO company_state;
+        `);
+      }
+
+      await driver.exec(`
+        CREATE TABLE IF NOT EXISTS debts (
+          id TEXT PRIMARY KEY,
+          type TEXT NOT NULL CHECK (type IN ('LEND', 'BORROW')),
+          person_name TEXT NOT NULL,
+          principal_amount INTEGER NOT NULL CHECK (principal_amount > 0),
+          repaid_amount INTEGER NOT NULL DEFAULT 0 CHECK (repaid_amount >= 0),
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          opened_date TEXT NOT NULL,
+          due_date TEXT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          is_settled INTEGER NOT NULL DEFAULT 0 CHECK (is_settled IN (0, 1)),
+          settled_at TEXT NULL,
+          is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_debts_account ON debts(account_id);
+        CREATE INDEX IF NOT EXISTS idx_debts_settled ON debts(is_settled, type);
+
+        CREATE TABLE IF NOT EXISTS debt_repayments (
+          id TEXT PRIMARY KEY,
+          debt_id TEXT NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          repay_date TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_debt_repay_account ON debt_repayments(account_id);
+        CREATE INDEX IF NOT EXISTS idx_debt_repay_debt ON debt_repayments(debt_id);
+      `);
+
+      await driver.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [3, new Date().toISOString()]
       );
     });
   }
