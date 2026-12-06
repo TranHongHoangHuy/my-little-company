@@ -234,20 +234,41 @@ describe('v1.5 Part 5 — Living Company 2.0 (3D Breakthrough)', () => {
     }
     expect(world.agents.every((a) => a.idleMode === 'AT_DESK')).toBe(true);
 
-    // Render full App and test UI "Họp nhanh" + "Chụp ảnh" Clean Photo Mode
+    // Render full App and verify streamlined v1.5.1 3D HUD + TopHud Quests link
+    await useAppStore.getState().saveTransaction({
+      type: 'INCOME',
+      amount: 10_220_000,
+      categoryId: 'cat_inc_salary',
+      accountId: 'acc_bank',
+      txDate: getTodayIsoDate(),
+    });
+
     const beforeXp = useAppStore.getState().companyState?.xp ?? 0;
     const beforeCoins = useAppStore.getState().companyState?.coins ?? 0;
 
     render(<App />);
 
     const huddleBtn = await screen.findByRole('button', { name: 'Họp giao ban hàng ngày' });
-    fireEvent.click(huddleBtn);
 
+    // Removed clutter buttons must not exist on 3D stage
+    expect(screen.queryByRole('button', { name: 'Mở nhiệm vụ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Căn giữa văn phòng' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^1x$|^2x$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Skip/i })).not.toBeInTheDocument();
+
+    // Daily Huddle button works
+    fireEvent.click(huddleBtn);
     await waitFor(() => {
       expect(useAppStore.getState().companyState?.xp).toBe(beforeXp + 20);
       expect(useAppStore.getState().companyState?.coins).toBe(beforeCoins + 25);
     });
     expect(screen.getByText(/Họp giao ban: \+20 XP/i)).toBeInTheDocument();
+
+    // Lighting toggle shows mode feedback toast
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi ánh sáng ngày đêm' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Ánh sáng:/i)).toBeInTheDocument();
+    });
 
     // Clean Photo Mode hides TopHud and BottomNav, leaving only "Thoát chụp ảnh"
     expect(screen.getByRole('button', { name: 'Mở ngăn kéo ví nhanh' })).toBeInTheDocument();
@@ -263,5 +284,13 @@ describe('v1.5 Part 5 — Living Company 2.0 (3D Breakthrough)', () => {
     expect(useAppStore.getState().photoMode).toBe(false);
     expect(screen.getByRole('button', { name: 'Mở ngăn kéo ví nhanh' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Thêm giao dịch' })).toBeInTheDocument();
+
+    // TopHud orange Level/Coins pill shows reward dot & opens Quests sub-tab directly
+    expect(screen.getByLabelText('Có thưởng chờ nhận')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở nhiệm vụ và cấp độ công ty' }));
+    await waitFor(() => {
+      expect(useAppStore.getState().activeTab).toBe('SHOP');
+      expect(['QUESTS', 'ACHIEVEMENTS']).toContain(useAppStore.getState().shopSubTab);
+    });
   });
 });

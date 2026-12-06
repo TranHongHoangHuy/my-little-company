@@ -2,12 +2,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
-  Crosshair,
   EyeOff,
-  FastForward,
-  Gift,
   Moon,
-  SkipForward,
   Sparkles,
   Sun,
   Sunset,
@@ -117,7 +113,6 @@ interface SceneControllerProps {
   cameraTargetRef: React.MutableRefObject<CameraTargetState>;
   overlayElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
   onOverlayListChange: (items: OverlayBadge[]) => void;
-  onJobCountChange: (count: number) => void;
 }
 
 function SceneController({
@@ -132,14 +127,12 @@ function SceneController({
   cameraTargetRef,
   overlayElRefs,
   onOverlayListChange,
-  onJobCountChange,
 }: SceneControllerProps) {
   const { camera, size } = useThree();
   const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
   const [visitorsSnapshot, setVisitorsSnapshot] = useState<VisitorAgent[]>([]);
   const lastVisitorKeyRef = useRef('');
   const lastOverlayKeyRef = useRef('');
-  const lastJobCountRef = useRef(-1);
   const frameAccumRef = useRef(0);
   const projVec = useMemo(() => new THREE.Vector3(), []);
 
@@ -167,12 +160,6 @@ function SceneController({
     if (visitorKey !== lastVisitorKeyRef.current) {
       lastVisitorKeyRef.current = visitorKey;
       setVisitorsSnapshot([...world.visitors]);
-    }
-
-    const totalJobs = world.activeJobCount + world.queuedJobCount;
-    if (totalJobs !== lastJobCountRef.current) {
-      lastJobCountRef.current = totalJobs;
-      onJobCountChange(totalJobs);
     }
 
     // Build discrete list of active floating labels + agent & visitor chat bubbles
@@ -305,9 +292,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const cfoInsight = useAppStore((s) => s.cfoInsight);
   const currentMonthReport = useAppStore((s) => s.currentMonthReport);
   const debtSummary = useAppStore((s) => s.debtSummary);
-  const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
-  const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
-  const openQuestsTab = useAppStore((s) => s.openQuestsTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setShopSubTab = useAppStore((s) => s.setShopSubTab);
   const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
@@ -315,15 +299,14 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const photoMode = useAppStore((s) => s.photoMode);
   const setPhotoMode = useAppStore((s) => s.setPhotoMode);
   const simSpeed = useAppStore((s) => s.simSpeed);
-  const setSimSpeed = useAppStore((s) => s.setSimSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
 
-  const [huddleToast, setHuddleToast] = useState<string | null>(null);
-  const huddleToastTimerRef = useRef<number | null>(null);
+  const [stageToast, setStageToast] = useState<string | null>(null);
+  const stageToastTimerRef = useRef<number | null>(null);
 
   const companyLevel = companyState?.level ?? 1;
   const initialTier = resolveOfficeTier(companyLevel, officeModifiers.effectiveMaxStaff);
@@ -345,7 +328,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const [, setWorldRevision] = useState(0);
   const overlayElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [overlayItems, setOverlayItems] = useState<OverlayBadge[]>([]);
-  const [jobCount, setJobCount] = useState(0);
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
 
   // Pointer gesture tracking (1-finger pan + 2-finger pinch zoom)
@@ -417,7 +399,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   useEffect(() => {
     return subscribeSimulationJobs((job) => {
       world.enqueueJob(job);
-      setJobCount(world.activeJobCount + world.queuedJobCount);
     });
   }, [world, subscribeSimulationJobs]);
 
@@ -481,26 +462,23 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     );
   };
 
-  const handleSkip = () => {
-    world.skipAll();
-    setJobCount(0);
-  };
-
-  const handleResetView = () => {
-    cameraTargetRef.current = {
-      x: 0,
-      z: 0.4,
-      zoom: getCameraPresetForTier(world.layout.tier).zoom,
-    };
-  };
-
   useEffect(() => {
     return () => {
-      if (huddleToastTimerRef.current !== null) {
-        window.clearTimeout(huddleToastTimerRef.current);
+      if (stageToastTimerRef.current !== null) {
+        window.clearTimeout(stageToastTimerRef.current);
       }
     };
   }, []);
+
+  const showStageToast = (msg: string, durationMs: number) => {
+    setStageToast(msg);
+    if (stageToastTimerRef.current !== null) {
+      window.clearTimeout(stageToastTimerRef.current);
+    }
+    stageToastTimerRef.current = window.setTimeout(() => {
+      setStageToast(null);
+    }, durationMs);
+  };
 
   const hasHuddledToday = companyState?.lastHuddleDate === getTodayIsoDate();
 
@@ -521,13 +499,16 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             ? `🎉 Họp nhanh: +${outcome.awardedXp} XP, +${outcome.awardedCoins} Xu • Lên Cấp ${outcome.newLevel}!`
             : `🎉 Họp giao ban: +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu!`
           : '📣 Toàn đội họp nhanh! (Đã nhận thưởng hôm nay)';
-      setHuddleToast(msg);
-      if (huddleToastTimerRef.current !== null) {
-        window.clearTimeout(huddleToastTimerRef.current);
-      }
-      huddleToastTimerRef.current = window.setTimeout(() => {
-        setHuddleToast(null);
-      }, 2800);
+      showStageToast(msg, 2800);
+    } catch {
+      // ignore if store not initialized
+    }
+  };
+
+  const handleCycleLighting = async () => {
+    try {
+      const nextMode = await cycleLightingMode();
+      showStageToast(`Ánh sáng: ${LIGHTING_MODE_LABELS[nextMode]}`, 1500);
     } catch {
       // ignore if store not initialized
     }
@@ -535,7 +516,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
 
   const stopTouch = (e: React.PointerEvent) => e.stopPropagation();
 
-  const totalRewardBadges = claimableQuestCount + claimableAchievementCount;
   const lightingIcon =
     effectiveLighting === 'NIGHT' ? (
       <Moon className="h-3.5 w-3.5 text-indigo-600" />
@@ -595,7 +575,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             cameraTargetRef={cameraTargetRef}
             overlayElRefs={overlayElRefs}
             onOverlayListChange={setOverlayItems}
-            onJobCountChange={setJobCount}
           />
         </Canvas>
       </WebGlErrorBoundary>
@@ -641,79 +620,26 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         </button>
       ) : (
         <>
-          {/* Top-Left Company Status Pill */}
-          <div
-            onPointerDown={stopTouch}
-            className="pointer-events-auto absolute left-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border-b-2 border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            <span>{companyState?.levelTitle ?? 'Small Office'}</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-blue-700">{officeModifiers.effectiveMaxStaff} NV</span>
-          </div>
-
-          {huddleToast && (
-            <div className="pointer-events-none absolute left-1/2 top-12 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-emerald-300 backdrop-blur-sm">
-              {huddleToast}
-            </div>
-          )}
-
-          {/* Right-Side Simulation & Quest Controls (Touch-Isolated) */}
-          <div
-            onPointerDown={stopTouch}
-            className="pointer-events-auto absolute right-3 top-1.5 flex flex-col items-end gap-1.5"
-          >
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void openQuestsTab()}
-                aria-label="Mở nhiệm vụ"
-                className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-amber-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-amber-100 active:scale-95"
-              >
-                <Gift className="h-3.5 w-3.5 text-amber-500" />
-                <span>Nhiệm vụ</span>
-                {totalRewardBadges > 0 && (
-                  <span className="h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSimSpeed(simSpeed === '1x' ? '2x' : '1x')}
-                className="inline-flex items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-blue-100 active:scale-95"
-              >
-                <FastForward className="h-3.5 w-3.5 text-transfer" />
-                <span>{simSpeed}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetView}
-                aria-label="Căn giữa văn phòng"
-                className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
-              >
-                <Crosshair className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedStaffId(null);
-                  setPhotoMode(true);
-                }}
-                aria-label="Chế độ chụp ảnh 3D"
-                className="inline-flex items-center justify-center rounded-full border-b-2 border-slate-200 bg-white/95 p-1.5 text-slate-600 shadow-sm ring-1 ring-slate-100 active:scale-95"
-              >
-                <Camera className="h-3.5 w-3.5" />
-              </button>
+          {/* Single Non-Overlapping Top Bar (Company Status Left + Huddle & View Controls Right) */}
+          <div className="pointer-events-none absolute inset-x-3 top-1.5 flex items-center justify-between gap-2">
+            <div
+              onPointerDown={stopTouch}
+              className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <span className="truncate">{companyState?.levelTitle ?? 'Small Office'}</span>
+              <span className="shrink-0 text-slate-300">•</span>
+              <span className="shrink-0 whitespace-nowrap text-blue-700">
+                {officeModifiers.effectiveMaxStaff} NV
+              </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div onPointerDown={stopTouch} className="pointer-events-auto flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void handleDailyHuddle()}
                 aria-label="Họp giao ban hàng ngày"
-                className="relative inline-flex items-center gap-1 rounded-full border-b-2 border-emerald-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-700 shadow-sm ring-1 ring-emerald-100 active:scale-95"
+                className="relative inline-flex items-center gap-1 whitespace-nowrap rounded-full border-b-2 border-emerald-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-700 shadow-sm ring-1 ring-emerald-100 active:scale-95"
               >
                 <Users className="h-3.5 w-3.5 text-emerald-600" />
                 <span>Họp nhanh</span>
@@ -722,28 +648,41 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => void cycleLightingMode()}
-                aria-label="Đổi ánh sáng ngày đêm"
-                className="inline-flex items-center gap-1 rounded-full border-b-2 border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-slate-100 active:scale-95"
-              >
-                {lightingIcon}
-                <span>{LIGHTING_MODE_LABELS[lightingMode]}</span>
-              </button>
-
-              {jobCount > 0 && (
+              <div className="inline-flex items-center divide-x divide-slate-200/80 rounded-full border-b-2 border-slate-200 bg-white/95 shadow-sm ring-1 ring-slate-100 backdrop-blur-sm">
                 <button
                   type="button"
-                  onClick={handleSkip}
-                  className="inline-flex items-center gap-1 rounded-full border-b-2 border-indigo-800 bg-indigo-600 px-3 py-1 text-xs font-bold text-white shadow-md active:scale-95"
+                  onClick={() => void handleCycleLighting()}
+                  aria-label="Đổi ánh sáng ngày đêm"
+                  className="relative inline-flex items-center justify-center px-2 py-1 text-slate-700 active:scale-95"
                 >
-                  <SkipForward className="h-3.5 w-3.5" />
-                  <span>Skip ({jobCount})</span>
+                  {lightingIcon}
+                  {lightingMode === 'AUTO' && (
+                    <span className="ml-0.5 text-[9px] font-extrabold leading-none text-slate-500">
+                      A
+                    </span>
+                  )}
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedStaffId(null);
+                    setPhotoMode(true);
+                  }}
+                  aria-label="Chế độ chụp ảnh 3D"
+                  className="inline-flex items-center justify-center px-2 py-1 text-slate-600 active:scale-95"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
+
+          {stageToast && (
+            <div className="pointer-events-none absolute left-1/2 top-11 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-emerald-300 backdrop-blur-sm">
+              {stageToast}
+            </div>
+          )}
 
           {/* Staff Profile Popover on Chibi Tap */}
           {selectedStaff && (

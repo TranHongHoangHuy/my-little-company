@@ -23,11 +23,15 @@ export function TopHud() {
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
   const toggleHideBalance = useAppStore((s) => s.toggleHideBalance);
   const activeTab = useAppStore((s) => s.activeTab);
+  const claimableQuestCount = useAppStore((s) => s.claimableQuestCount);
+  const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setHistoryFilter = useAppStore((s) => s.setHistoryFilter);
   const openDebtsTab = useAppStore((s) => s.openDebtsTab);
+  const openQuestsTab = useAppStore((s) => s.openQuestsTab);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const totalRewardBadges = claimableQuestCount + claimableAchievementCount;
 
   const monthIncome = currentMonthReport?.totalIncome ?? 0;
   const monthExpense = currentMonthReport?.totalExpense ?? 0;
@@ -97,9 +101,16 @@ export function TopHud() {
 
           <button
             type="button"
-            onClick={() => void setActiveTab(activeTab === 'OFFICE' ? 'SHOP' : 'OFFICE')}
-            className="flex flex-col items-end gap-1 rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-500 px-3 py-1.5 text-white shadow-sm transition active:translate-y-0.5 active:scale-95"
+            onClick={() => void (activeTab === 'SHOP' ? setActiveTab('OFFICE') : openQuestsTab())}
+            aria-label="Mở nhiệm vụ và cấp độ công ty"
+            className="relative flex flex-col items-end gap-1 rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-500 px-3 py-1.5 text-white shadow-sm transition active:translate-y-0.5 active:scale-95"
           >
+            {totalRewardBadges > 0 && (
+              <span
+                aria-label="Có thưởng chờ nhận"
+                className="absolute -right-1 -top-1 h-3 w-3 rounded-full bg-expense ring-2 ring-white"
+              />
+            )}
             <div className="flex items-center gap-1.5 text-xs font-bold">
               <Building2 className="h-3.5 w-3.5 text-amber-100" />
               <span>Cấp {level}</span>
@@ -117,21 +128,21 @@ export function TopHud() {
         </div>
 
         <div className="mt-2.5 grid grid-cols-2 gap-2">
-          <div className="flex items-center justify-between rounded-2xl bg-emerald-500/10 px-3 py-1.5 ring-1 ring-emerald-500/25">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
+          <div className="flex items-center justify-between gap-1 rounded-2xl bg-emerald-500/10 px-2.5 py-1.5 ring-1 ring-emerald-500/25">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-800">
               <ArrowUpRight className="h-3.5 w-3.5 text-income" />
               <span>Thu</span>
             </span>
-            <span className="text-xs font-bold text-income">
+            <span className="whitespace-nowrap tabular-nums text-[11px] font-bold text-income sm:text-xs">
               {hideBalance ? '****** đ' : formatVnd(monthIncome, { showPlus: monthIncome > 0 })}
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-2xl bg-rose-500/10 px-3 py-1.5 ring-1 ring-rose-500/25">
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-800">
+          <div className="flex items-center justify-between gap-1 rounded-2xl bg-rose-500/10 px-2.5 py-1.5 ring-1 ring-rose-500/25">
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-rose-800">
               <ArrowDownRight className="h-3.5 w-3.5 text-expense" />
               <span>Chi</span>
             </span>
-            <span className="text-xs font-bold text-expense">
+            <span className="whitespace-nowrap tabular-nums text-[11px] font-bold text-expense sm:text-xs">
               {hideBalance ? '****** đ' : formatVnd(monthExpense > 0 ? -monthExpense : 0)}
             </span>
           </div>
