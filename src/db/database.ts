@@ -1,9 +1,15 @@
 import { Capacitor } from '@capacitor/core';
 import type { ISqliteDriver } from './types';
-import { SqlJsDriver } from './drivers/sqlJsDriver';
-import { CapacitorSqliteDriver } from './drivers/capacitorDriver';
+import { deleteBytesFromIndexedDb, SqlJsDriver } from './drivers/sqlJsDriver';
+import {
+  CapacitorSqliteDriver,
+  DEFAULT_CAPACITOR_DB_NAME,
+  deleteCapacitorDatabase,
+} from './drivers/capacitorDriver';
 import { runMigrations } from './migrations';
 import { seedDefaultsIfEmpty } from './seed';
+
+export const DEFAULT_COMPANY_DB_NAME = DEFAULT_CAPACITOR_DB_NAME;
 
 export interface AppDatabase {
   driver: ISqliteDriver;
@@ -13,14 +19,21 @@ export interface AppDatabase {
 export async function createAppDatabase(options?: {
   driverOverride?: ISqliteDriver;
   inMemory?: boolean;
+  dbName?: string;
+  inMemoryPool?: Map<string, Uint8Array>;
 }): Promise<AppDatabase> {
+  const dbName = options?.dbName ?? DEFAULT_COMPANY_DB_NAME;
   let driver: ISqliteDriver;
   if (options?.driverOverride) {
     driver = options.driverOverride;
   } else if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
-    driver = await CapacitorSqliteDriver.create();
+    driver = await CapacitorSqliteDriver.create(dbName);
   } else {
-    driver = await SqlJsDriver.create({ inMemory: options?.inMemory });
+    driver = await SqlJsDriver.create({
+      inMemory: options?.inMemory,
+      dbName,
+      inMemoryPool: options?.inMemoryPool,
+    });
   }
 
   await runMigrations(driver);
@@ -30,4 +43,19 @@ export async function createAppDatabase(options?: {
     driver,
     close: () => driver.close(),
   };
+}
+
+export async function deleteAppDatabase(
+  dbName: string,
+  options?: { inMemory?: boolean; inMemoryPool?: Map<string, Uint8Array> }
+): Promise<void> {
+  if (options?.inMemory) {
+    options.inMemoryPool?.delete(dbName);
+    return;
+  }
+  if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
+    await deleteCapacitorDatabase(dbName);
+    return;
+  }
+  await deleteBytesFromIndexedDb(dbName);
 }

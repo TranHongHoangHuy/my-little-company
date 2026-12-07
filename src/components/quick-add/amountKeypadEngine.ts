@@ -1,4 +1,10 @@
-import { formatNumberInputDots } from '../../domain/formatters';
+import {
+  CURRENCY_SPECS,
+  formatMoney,
+  formatNumberWithSep,
+  getActiveCurrency,
+  type CurrencyCode,
+} from '../../i18n';
 
 export const MAX_KEYPAD_VND = 999_999_999_999;
 
@@ -13,6 +19,7 @@ export interface KeypadCalcState {
 
 export type KeypadAction =
   | { type: 'DIGIT'; digit: string }
+  | { type: 'DOUBLE_ZERO' }
   | { type: 'TRIPLE_ZERO' }
   | { type: 'QUICK_ADD'; amount: number }
   | { type: 'OPERATOR'; operator: KeypadOperator }
@@ -56,18 +63,22 @@ export function getDisplayAmount(state: KeypadCalcState): number {
   return getEffectiveAmount(state);
 }
 
-export function getExpressionPreview(state: KeypadCalcState): string | null {
+export function getExpressionPreview(
+  state: KeypadCalcState,
+  currency: CurrencyCode = getActiveCurrency()
+): string | null {
   if (state.operator === null || state.leftOperand === null) {
     return null;
   }
+  const spec = CURRENCY_SPECS[currency] ?? CURRENCY_SPECS.VND;
   const opGlyph = state.operator === '+' ? '+' : '−';
-  const leftStr = formatNumberInputDots(state.leftOperand);
+  const leftStr = formatNumberWithSep(state.leftOperand, spec.thousandSep);
   if (!state.hasTypedRight) {
     return `${leftStr} ${opGlyph}`;
   }
-  const rightStr = formatNumberInputDots(state.currentInput);
-  const resultStr = formatNumberInputDots(getEffectiveAmount(state));
-  return `${leftStr} ${opGlyph} ${rightStr} = ${resultStr} đ`;
+  const rightStr = formatNumberWithSep(state.currentInput, spec.thousandSep);
+  const resultStr = formatMoney(getEffectiveAmount(state), spec.code);
+  return `${leftStr} ${opGlyph} ${rightStr} = ${resultStr}`;
 }
 
 export function applyKeypadAction(
@@ -98,6 +109,19 @@ export function applyKeypadAction(
     case 'DIGIT': {
       if (!/^\d$/.test(action.digit)) return state;
       const next = Number(`${state.currentInput}${action.digit}`);
+      if (!Number.isSafeInteger(next) || next > MAX_KEYPAD_VND) {
+        return state;
+      }
+      return {
+        ...state,
+        currentInput: next,
+        hasTypedRight: state.operator !== null ? true : false,
+      };
+    }
+
+    case 'DOUBLE_ZERO': {
+      if (state.currentInput === 0) return state;
+      const next = state.currentInput * 100;
       if (!Number.isSafeInteger(next) || next > MAX_KEYPAD_VND) {
         return state;
       }

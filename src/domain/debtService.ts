@@ -1,6 +1,7 @@
 import type { ISqliteDriver } from '../db/types';
+import { formatActiveMoney, t } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
-import { formatVnd, getTodayIsoDate, isValidIsoDate } from './formatters';
+import { getTodayIsoDate, isValidIsoDate } from './formatters';
 import type { SimulationBus } from './simulationBus';
 import { getAnimationTier } from './simulationMapper';
 import type {
@@ -266,8 +267,12 @@ export class DebtService {
       accRows[0].type,
       isBorrow,
       isBorrow
-        ? `Đi vay ${formatVnd(input.principalAmount, { showPlus: true })}`
-        : `Cho vay ${formatVnd(-input.principalAmount)}`
+        ? t('sim.debtBorrowFloating', {
+            amount: formatActiveMoney(input.principalAmount, { showPlus: true }),
+          })
+        : t('sim.debtLendFloating', {
+            amount: formatActiveMoney(-input.principalAmount),
+          })
     );
 
     return created;
@@ -292,7 +297,7 @@ export class DebtService {
     }
     if (input.amount > existing.remainingAmount) {
       throw new Error(
-        `Số tiền vượt quá phần còn lại (${formatVnd(existing.remainingAmount)})`
+        `Số tiền vượt quá phần còn lại (${formatActiveMoney(existing.remainingAmount)})`
       );
     }
 
@@ -347,8 +352,12 @@ export class DebtService {
       accRows[0].type,
       isCollect,
       isCollect
-        ? `Thu nợ ${formatVnd(input.amount, { showPlus: true })}`
-        : `Trả nợ ${formatVnd(-input.amount)}`
+        ? t('sim.debtCollectFloating', {
+            amount: formatActiveMoney(input.amount, { showPlus: true }),
+          })
+        : t('sim.debtRepayFloating', {
+            amount: formatActiveMoney(-input.amount),
+          })
     );
 
     return { debt: updated, justSettled, reward };

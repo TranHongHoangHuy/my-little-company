@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Delete, Lock } from 'lucide-react';
 import { soundManager } from '../../audio/soundManager';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 
 export function PinLockScreen() {
   const pinLength = useAppStore((s) => s.pinLength);
   const verifyAndUnlockPin = useAppStore((s) => s.verifyAndUnlockPin);
+  const { t } = useI18n();
 
   const [entered, setEntered] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -50,9 +52,9 @@ export function PinLockScreen() {
         setEntered('');
         if (nextAttempts >= 5) {
           setLockedUntil(Date.now() + 15_000);
-          setErrorMsg('Nhập sai quá 5 lần. Vui lòng đợi 15 giây.');
+          setErrorMsg(t('pin.tooManyAttempts'));
         } else {
-          setErrorMsg(`Mã PIN không đúng (còn ${5 - nextAttempts} lần thử)`);
+          setErrorMsg(t('pin.attemptsLeft', { left: 5 - nextAttempts }));
         }
       } else {
         soundManager.playCoinIn();
@@ -71,9 +73,9 @@ export function PinLockScreen() {
         <div className="flex h-14 w-14 items-center justify-center rounded-3xl border-b-4 border-blue-800 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md">
           <Lock className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-lg font-bold text-slate-900">My Little Company</h1>
+        <h1 className="mt-4 text-lg font-bold text-slate-900">{t('settings.pinLockTitle')}</h1>
         <p className="mt-1 text-xs text-slate-500">
-          Nhập mã PIN {pinLength} chữ số để mở sổ tài chính
+          {t('pin.promptLength', { length: pinLength })}
         </p>
 
         {/* PIN Dot Indicators */}
@@ -93,7 +95,7 @@ export function PinLockScreen() {
 
         {errorMsg && (
           <p className="mt-4 rounded-2xl bg-rose-50 px-3 py-1.5 text-xs font-semibold text-expense">
-            {remainingSec > 0 ? `Vui lòng thử lại sau ${remainingSec} giây` : errorMsg}
+            {remainingSec > 0 ? t('pin.waitSeconds', { sec: remainingSec }) : errorMsg}
           </p>
         )}
       </div>
@@ -121,7 +123,7 @@ export function PinLockScreen() {
         <button
           type="button"
           onClick={handleBackspace}
-          aria-label="Xóa số"
+          aria-label={t('quickAdd.backspaceAria')}
           className="flex h-14 items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-slate-700 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5"
         >
           <Delete className="h-5 w-5" />

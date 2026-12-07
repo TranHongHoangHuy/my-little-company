@@ -1,8 +1,9 @@
 import { Lock, Sparkles, X } from 'lucide-react';
-import { formatVnd } from '../../domain/formatters';
 import { ALL_STAFF_ACCESSORIES, VIP_STAFF_ACCESSORIES } from '../../domain/staffStatsService';
 import type { StaffAccessory, StaffStatView } from '../../domain/types';
-import { STAFF_ROSTER, type DepartmentId } from '../../simulation/officeWorld';
+import type { TranslationKey } from '../../i18n';
+import { useI18n } from '../../i18n/useI18n';
+import { STAFF_ROSTER } from '../../simulation/officeWorld';
 
 interface StaffProfilePopoverProps {
   staff: StaffStatView;
@@ -13,22 +14,6 @@ interface StaffProfilePopoverProps {
   onClose: () => void;
 }
 
-const DEPT_LABELS: Record<DepartmentId, string> = {
-  RECEPTION: 'Phòng Lễ tân',
-  ACCOUNTING: 'Phòng Kế toán',
-  TREASURY: 'Phòng Ngân quỹ',
-  VAULT: 'Kho tiền',
-};
-
-const ACCESSORY_LABELS: Record<StaffAccessory, string> = {
-  none: 'Trống',
-  headset: 'Tai nghe',
-  hairclip: 'Kẹp tóc',
-  sunglasses: 'Kính mát',
-  bowtie: 'Nơ cổ',
-  crown: 'Vương miện',
-};
-
 export function StaffProfilePopover({
   staff,
   hideBalance,
@@ -37,6 +22,7 @@ export function StaffProfilePopover({
   onOpenShop,
   onClose,
 }: StaffProfilePopoverProps) {
+  const { t, formatMoney } = useI18n();
   const profile = STAFF_ROSTER.find((p) => p.id === staff.staffId);
   const avatarBg = profile?.vestColor ?? '#2563EB';
 
@@ -57,7 +43,7 @@ export function StaffProfilePopover({
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="text-sm font-extrabold text-slate-900">{staff.name}</h3>
               <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">
-                {DEPT_LABELS[staff.department]}
+                {t(`staff.dept.${staff.department}` as TranslationKey)}
               </span>
             </div>
             <p className="text-[11px] font-semibold text-slate-500">{staff.roleTitle}</p>
@@ -67,7 +53,7 @@ export function StaffProfilePopover({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng hồ sơ nhân viên"
+          aria-label={t('app.close')}
           className="rounded-full bg-slate-100 p-1.5 text-slate-500 active:scale-95"
         >
           <X className="h-3.5 w-3.5" />
@@ -80,33 +66,40 @@ export function StaffProfilePopover({
 
       <div className="mt-2 grid grid-cols-2 gap-2">
         <div className="rounded-2xl bg-slate-50 px-2.5 py-1.5 ring-1 ring-slate-200/70">
-          <p className="text-[10px] font-semibold text-slate-400">Hồ sơ đã xử lý</p>
-          <p className="text-xs font-extrabold text-slate-900">{staff.handledCount} giao dịch</p>
+          <p className="text-[10px] font-semibold text-slate-400">
+            {t('staff.popover.handledCount')}
+          </p>
+          <p className="text-xs font-extrabold text-slate-900">{staff.handledCount}</p>
         </div>
         <div className="rounded-2xl bg-slate-50 px-2.5 py-1.5 ring-1 ring-slate-200/70">
-          <p className="text-[10px] font-semibold text-slate-400">Tổng dòng tiền</p>
+          <p className="text-[10px] font-semibold text-slate-400">
+            {t('staff.popover.handledVolume')}
+          </p>
           <p className="truncate text-xs font-extrabold text-emerald-700">
-            {hideBalance ? '•••••• đ' : formatVnd(staff.handledVolume)}
+            {formatMoney(staff.handledVolume, { hidden: hideBalance })}
           </p>
         </div>
       </div>
 
       <div className="mt-2.5">
-        <div className="mb-1 flex items-center justify-between">
+        <div className="mb-1 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
             <Sparkles className="h-3 w-3 text-amber-500" />
-            Phụ kiện 3D
+            {t('staff.popover.accessoryTitle')}
           </span>
           {!vipUnlocked && (
             <button
               type="button"
               onClick={onOpenShop}
-              className="text-[10px] font-bold text-indigo-600 underline"
+              className="truncate text-[10px] font-bold text-indigo-600 underline"
             >
-              Mở khóa gói VIP
+              {t('staff.popover.openShop')}
             </button>
           )}
         </div>
+        {!vipUnlocked && (
+          <p className="mb-1.5 text-[10px] text-slate-500">{t('staff.popover.vipLocked')}</p>
+        )}
         <div className="flex flex-wrap gap-1">
           {ALL_STAFF_ACCESSORIES.map((acc) => {
             const isVip = (VIP_STAFF_ACCESSORIES as readonly string[]).includes(acc);
@@ -133,7 +126,7 @@ export function StaffProfilePopover({
                 }`}
               >
                 {locked && <Lock className="h-2.5 w-2.5" />}
-                <span>{ACCESSORY_LABELS[acc]}</span>
+                <span>{t(`staff.accessory.${acc}` as TranslationKey)}</span>
               </button>
             );
           })}

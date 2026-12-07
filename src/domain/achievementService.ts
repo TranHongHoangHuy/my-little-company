@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
 import type { AchievementView, RewardOutcome } from './types';
 
@@ -182,6 +183,8 @@ export class AchievementService {
 
       return {
         ...def,
+        title: t(`ach.${def.id}.title` as TranslationKey),
+        description: t(`ach.${def.id}.desc` as TranslationKey),
         progress,
         unlocked,
         unlockedAt: row?.unlocked_at ?? null,

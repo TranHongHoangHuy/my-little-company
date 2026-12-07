@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
 import type { OfficeModifiers, ShopCatalogItem, ShopItemView } from './types';
 
@@ -228,6 +229,8 @@ export class ShopService {
       const owned = unlockedMap.has(item.id);
       return {
         ...item,
+        name: t(`shop.${item.id}.name` as TranslationKey),
+        description: t(`shop.${item.id}.desc` as TranslationKey),
         owned,
         equipped: unlockedMap.get(item.id) ?? false,
         unlockedByLevel: company.level >= item.requiredLevel,
@@ -264,6 +267,8 @@ export class ShopService {
 
     return {
       ...catalogItem,
+      name: t(`shop.${catalogItem.id}.name` as TranslationKey),
+      description: t(`shop.${catalogItem.id}.desc` as TranslationKey),
       owned: true,
       equipped: true,
       unlockedByLevel: true,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
-import { formatVnd } from '../../domain/formatters';
 import type { MonthlyTrendPoint } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 
 interface SixMonthTrendChartProps {
   points: MonthlyTrendPoint[];
@@ -16,6 +16,7 @@ export function SixMonthTrendChart({
   hideBalance,
   onSelectMonth,
 }: SixMonthTrendChartProps) {
+  const { t, formatMoney } = useI18n();
   const [focusedKey, setFocusedKey] = useState<string>(selectedMonthKey);
 
   useEffect(() => {
@@ -35,16 +36,16 @@ export function SixMonthTrendChart({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <BarChart3 className="h-4 w-4 text-transfer" />
-          <h3 className="text-sm font-bold text-slate-900">Xu hướng Thu &amp; Chi 6 tháng</h3>
+          <h3 className="text-sm font-bold text-slate-900">{t('reports.trendTitle')}</h3>
         </div>
         <div className="flex items-center gap-2 text-[10px] font-bold">
           <span className="inline-flex items-center gap-1 text-emerald-700">
             <span className="h-2 w-2 rounded-full bg-income" />
-            Thu
+            {t('hud.incomeShort')}
           </span>
           <span className="inline-flex items-center gap-1 text-rose-700">
             <span className="h-2 w-2 rounded-full bg-expense" />
-            Chi
+            {t('hud.expenseShort')}
           </span>
         </div>
       </div>
@@ -53,17 +54,22 @@ export function SixMonthTrendChart({
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-2xl bg-slate-50 px-3 py-2 text-[11px] ring-1 ring-slate-200/70">
           <span className="font-bold text-slate-800">{focusedPoint.label}:</span>
           <span className="font-semibold text-income">
-            +{hideBalance ? '******' : formatVnd(focusedPoint.totalIncome)}
+            {formatMoney(focusedPoint.totalIncome, {
+              showPlus: focusedPoint.totalIncome > 0,
+              hidden: hideBalance,
+            })}
           </span>
           <span className="font-semibold text-expense">
-            -{hideBalance ? '******' : formatVnd(focusedPoint.totalExpense)}
+            {formatMoney(focusedPoint.totalExpense > 0 ? -focusedPoint.totalExpense : 0, {
+              hidden: hideBalance,
+            })}
           </span>
           <span
             className={`font-bold ${
               focusedPoint.netSavings >= 0 ? 'text-transfer' : 'text-expense'
             }`}
           >
-            Ròng: {hideBalance ? '******' : formatVnd(focusedPoint.netSavings)}
+            {t('reports.netShort')}: {formatMoney(focusedPoint.netSavings, { hidden: hideBalance })}
             {focusedPoint.totalIncome > 0 ? ` (${focusedPoint.savingsRatePct}%)` : ''}
           </span>
         </div>
@@ -75,7 +81,7 @@ export function SixMonthTrendChart({
             viewBox="0 0 320 150"
             className="h-36 w-full select-none"
             role="img"
-            aria-label="Biểu đồ xu hướng 6 tháng"
+            aria-label={t('reports.trendChartAria')}
           >
             {/* Horizontal grid lines */}
             {[26, 62, 98].map((y) => (

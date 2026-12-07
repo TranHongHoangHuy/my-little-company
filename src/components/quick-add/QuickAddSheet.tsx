@@ -12,11 +12,11 @@ import {
 } from 'lucide-react';
 import {
   addDaysIso,
-  formatNumberInputDots,
-  formatVnd,
+  formatNumberWithSep,
   getTodayIsoDate,
 } from '../../domain/formatters';
 import type { TransactionType } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import {
   CategoryIcon,
@@ -32,15 +32,6 @@ import {
   hasPendingOperator,
   type KeypadCalcState,
 } from './amountKeypadEngine';
-
-const QUICK_CHIPS: ReadonlyArray<{ label: string; amount: number }> = [
-  { label: '+10k', amount: 10_000 },
-  { label: '+50k', amount: 50_000 },
-  { label: '+100k', amount: 100_000 },
-  { label: '+500k', amount: 500_000 },
-];
-
-const WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
 function buildMonthCalendarCells(monthKey: string): Array<string | null> {
   const [year, month] = monthKey.split('-').map(Number);
@@ -68,6 +59,14 @@ export function QuickAddSheet() {
   const removeTransaction = useAppStore((s) => s.removeTransaction);
   const createCategory = useAppStore((s) => s.createCategory);
   const getNoteSuggestions = useAppStore((s) => s.getNoteSuggestions);
+  const {
+    t,
+    currency,
+    currencySpec,
+    formatMoney,
+    localizeAccountName,
+    localizeCategoryName,
+  } = useI18n();
 
   const [txType, setTxType] = useState<TransactionType>('EXPENSE');
   const [calcState, setCalcState] = useState<KeypadCalcState>(() => createInitialKeypadState(0));
@@ -163,7 +162,7 @@ export function QuickAddSheet() {
   const activeCategories = txType === 'INCOME' ? incomeCategories : expenseCategories;
   const displayAmount = getDisplayAmount(calcState);
   const effectiveAmount = getEffectiveAmount(calcState);
-  const exprPreview = getExpressionPreview(calcState);
+  const exprPreview = getExpressionPreview(calcState, currency);
   const pendingOp = hasPendingOperator(calcState);
 
   const handleTypeSwitch = (nextType: TransactionType) => {
@@ -195,11 +194,11 @@ export function QuickAddSheet() {
   const handleSave = async () => {
     const finalAmount = effectiveAmount;
     if (finalAmount <= 0) {
-      setErrorMsg('Vui lòng nhập số tiền lớn hơn 0 đ');
+      setErrorMsg(t('quickAdd.errAmount'));
       return;
     }
     if (txType === 'TRANSFER' && accountId === toAccountId) {
-      setErrorMsg('Ví nguồn và ví đích phải khác nhau');
+      setErrorMsg(t('quickAdd.errSameWallet'));
       return;
     }
     setSubmitting(true);
@@ -218,7 +217,7 @@ export function QuickAddSheet() {
         editingTx?.id
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu giao dịch');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
       setSubmitting(false);
     }
   };
@@ -233,7 +232,7 @@ export function QuickAddSheet() {
     try {
       await removeTransaction(editingTx.id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể xóa giao dịch');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
       setSubmitting(false);
     }
   };
@@ -246,13 +245,22 @@ export function QuickAddSheet() {
         ? 'text-expense'
         : 'text-transfer';
   const [calYear, calMonth] = calendarMonthKey.split('-');
+  const weekdayHeaders = [
+    t('quickAdd.weekday.mon'),
+    t('quickAdd.weekday.tue'),
+    t('quickAdd.weekday.wed'),
+    t('quickAdd.weekday.thu'),
+    t('quickAdd.weekday.fri'),
+    t('quickAdd.weekday.sat'),
+    t('quickAdd.weekday.sun'),
+  ];
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end">
       {/* Backdrop */}
       <button
         type="button"
-        aria-label="Đóng bảng nhập nhanh"
+        aria-label={t('app.close')}
         onClick={closeQuickAdd}
         className="absolute inset-0 bg-slate-900/45 backdrop-blur-[1px]"
       />
@@ -268,11 +276,19 @@ export function QuickAddSheet() {
             <div className="flex flex-1 gap-1 rounded-2xl bg-slate-100 p-1">
               {(
                 [
-                  { id: 'EXPENSE', label: 'Chi tiêu', activeClass: 'bg-expense text-white shadow-sm' },
-                  { id: 'INCOME', label: 'Thu nhập', activeClass: 'bg-income text-white shadow-sm' },
+                  {
+                    id: 'EXPENSE',
+                    label: t('quickAdd.expense'),
+                    activeClass: 'bg-expense text-white shadow-sm',
+                  },
+                  {
+                    id: 'INCOME',
+                    label: t('quickAdd.income'),
+                    activeClass: 'bg-income text-white shadow-sm',
+                  },
                   {
                     id: 'TRANSFER',
-                    label: 'Chuyển khoản',
+                    label: t('quickAdd.transfer'),
                     activeClass: 'bg-transfer text-white shadow-sm',
                   },
                 ] as const
@@ -293,7 +309,7 @@ export function QuickAddSheet() {
             <button
               type="button"
               onClick={closeQuickAdd}
-              aria-label="Đóng"
+              aria-label={t('app.close')}
               className="ml-2 rounded-full bg-slate-100 p-2 text-slate-500 active:scale-95"
             >
               <X className="h-4 w-4" />
@@ -311,14 +327,23 @@ export function QuickAddSheet() {
               </div>
             )}
             <div className={`text-3xl font-extrabold tracking-tight ${amountColor}`}>
-              {formatNumberInputDots(displayAmount)}{' '}
-              <span className="text-lg font-semibold text-slate-500">đ</span>
+              {currencySpec.position === 'prefix' && (
+                <span className="mr-0.5 text-xl font-bold text-slate-500">
+                  {currencySpec.symbol}
+                </span>
+              )}
+              {formatNumberWithSep(displayAmount, currencySpec.thousandSep)}
+              {currencySpec.position === 'suffix' && (
+                <span className="ml-1 text-lg font-semibold text-slate-500">
+                  {currencySpec.symbol}
+                </span>
+              )}
             </div>
           </div>
 
           {/* Quick Amount Chips */}
           <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
-            {QUICK_CHIPS.map((chip) => (
+            {currencySpec.quickChips.map((chip) => (
               <button
                 key={chip.label}
                 type="button"
@@ -342,7 +367,7 @@ export function QuickAddSheet() {
           {/* Wallet Selector */}
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {txType === 'TRANSFER' ? 'Từ tài khoản' : 'Tài khoản'}
+              {txType === 'TRANSFER' ? t('quickAdd.fromWallet') : t('quickAdd.selectWallet')}
             </p>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {accounts.map((acc) => {
@@ -366,13 +391,15 @@ export function QuickAddSheet() {
                   >
                     <CategoryIcon name={acc.icon} className="h-4 w-4" />
                     <div>
-                      <div className="text-xs font-semibold leading-tight">{acc.name}</div>
+                      <div className="text-xs font-semibold leading-tight">
+                        {localizeAccountName(acc.id, acc.name)}
+                      </div>
                       <div
                         className={`text-[10px] ${
                           selected ? 'text-slate-300' : 'text-slate-500'
                         }`}
                       >
-                        {formatVnd(acc.balance, { hidden: settings.hideBalance })}
+                        {formatMoney(acc.balance, { hidden: settings.hideBalance })}
                       </div>
                       {(acc.allocatedGoalAmount ?? 0) > 0 && (
                         <div
@@ -380,8 +407,8 @@ export function QuickAddSheet() {
                             selected ? 'text-amber-300' : 'text-amber-600'
                           }`}
                         >
-                          Khả dụng:{' '}
-                          {formatVnd(acc.availableBalance ?? acc.balance, {
+                          {t('hud.available')}:{' '}
+                          {formatMoney(acc.availableBalance ?? acc.balance, {
                             hidden: settings.hideBalance,
                           })}
                         </div>
@@ -397,7 +424,7 @@ export function QuickAddSheet() {
           {txType === 'TRANSFER' ? (
             <div>
               <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Đến tài khoản
+                {t('quickAdd.toWallet')}
               </p>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {accounts
@@ -417,13 +444,15 @@ export function QuickAddSheet() {
                       >
                         <CategoryIcon name={acc.icon} className="h-4 w-4" />
                         <div>
-                          <div className="text-xs font-semibold leading-tight">{acc.name}</div>
+                          <div className="text-xs font-semibold leading-tight">
+                            {localizeAccountName(acc.id, acc.name)}
+                          </div>
                           <div
                             className={`text-[10px] ${
                               selected ? 'text-blue-100' : 'text-slate-500'
                             }`}
                           >
-                            {formatVnd(acc.balance, { hidden: settings.hideBalance })}
+                            {formatMoney(acc.balance, { hidden: settings.hideBalance })}
                           </div>
                         </div>
                       </button>
@@ -434,7 +463,7 @@ export function QuickAddSheet() {
           ) : (
             <div>
               <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Danh mục
+                {t('quickAdd.selectCategory')}
               </p>
               <div className="grid grid-cols-3 gap-1.5">
                 {activeCategories.map((cat) => {
@@ -456,7 +485,9 @@ export function QuickAddSheet() {
                       >
                         <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
                       </span>
-                      <span className="truncate text-[11px] font-semibold">{cat.name}</span>
+                      <span className="truncate text-[11px] font-semibold">
+                        {localizeCategoryName(cat.id, cat.name)}
+                      </span>
                     </button>
                   );
                 })}
@@ -465,8 +496,7 @@ export function QuickAddSheet() {
                   onClick={() => setShowNewCat(!showNewCat)}
                   className="flex items-center justify-center gap-1 rounded-2xl border border-dashed border-slate-300 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-600 active:scale-95"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Danh mục</span>
+                  <span className="truncate">{t('quickAdd.addCategory')}</span>
                 </button>
               </div>
 
@@ -477,7 +507,7 @@ export function QuickAddSheet() {
                       type="text"
                       value={newCatName}
                       onChange={(e) => setNewCatName(e.target.value)}
-                      placeholder="Tên danh mục mới..."
+                      placeholder={t('quickAdd.newCategoryPlaceholder')}
                       maxLength={40}
                       className="flex-1 rounded-xl bg-white px-2.5 py-1.5 text-xs text-slate-900 ring-1 ring-slate-200"
                     />
@@ -498,13 +528,13 @@ export function QuickAddSheet() {
                           setShowNewCat(false);
                         } catch (err) {
                           setErrorMsg(
-                            err instanceof Error ? err.message : 'Không thể tạo danh mục mới'
+                            err instanceof Error ? err.message : t('quickAdd.errSaveFailed')
                           );
                         }
                       }}
                       className="rounded-xl bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white"
                     >
-                      Tạo
+                      {t('app.add')}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -513,7 +543,7 @@ export function QuickAddSheet() {
                         key={c}
                         type="button"
                         onClick={() => setNewCatColor(c)}
-                        aria-label={`Màu ${c}`}
+                        aria-label={`Color ${c}`}
                         className={`h-5 w-5 rounded-full ${
                           newCatColor === c ? 'ring-2 ring-slate-900 ring-offset-1' : ''
                         }`}
@@ -548,7 +578,7 @@ export function QuickAddSheet() {
               <div className="col-span-5 flex items-center justify-between rounded-2xl bg-slate-50 px-1 py-1.5 ring-1 ring-slate-200">
                 <button
                   type="button"
-                  aria-label="Ngày trước"
+                  aria-label="<"
                   onClick={() => setTxDate(addDaysIso(txDate, -1))}
                   className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
                 >
@@ -557,17 +587,17 @@ export function QuickAddSheet() {
                 <button
                   type="button"
                   onClick={() => setShowMiniCalendar((v) => !v)}
-                  aria-label="Mở lịch chọn ngày"
+                  aria-label={t('quickAdd.dateLabel')}
                   className="inline-flex items-center gap-1 rounded-xl px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 active:bg-slate-200"
                 >
                   <CalendarDays className="h-3.5 w-3.5 text-transfer" />
                   <span>
-                    {txDate === today ? 'Hôm nay' : txDate.slice(5).split('-').reverse().join('/')}
+                    {txDate === today ? t('app.today') : txDate.slice(5).split('-').reverse().join('/')}
                   </span>
                 </button>
                 <button
                   type="button"
-                  aria-label="Ngày sau"
+                  aria-label=">"
                   onClick={() => setTxDate(addDaysIso(txDate, 1))}
                   className="rounded-xl p-1 text-slate-600 active:bg-slate-200"
                 >
@@ -579,7 +609,7 @@ export function QuickAddSheet() {
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Ghi chú ngắn..."
+                placeholder={t('quickAdd.notePlaceholder')}
                 maxLength={120}
                 className="col-span-7 rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
               />
@@ -589,7 +619,7 @@ export function QuickAddSheet() {
               <div className="mt-2 rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
                 <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-700">
                   <span>
-                    Lịch Tháng {Number(calMonth)}/{calYear}
+                    {t('reports.monthShortLabel', { month: Number(calMonth), year: calYear })}
                   </span>
                   <button
                     type="button"
@@ -599,11 +629,11 @@ export function QuickAddSheet() {
                     }}
                     className="rounded-lg bg-white px-2 py-0.5 text-[10px] font-bold text-transfer ring-1 ring-slate-200"
                   >
-                    Về hôm nay
+                    {t('app.today')}
                   </button>
                 </div>
                 <div className="grid grid-cols-7 gap-1 text-center">
-                  {WEEKDAY_HEADERS.map((wd) => (
+                  {weekdayHeaders.map((wd) => (
                     <div key={wd} className="text-[10px] font-semibold text-slate-400">
                       {wd}
                     </div>
@@ -669,7 +699,7 @@ export function QuickAddSheet() {
               }`}
             >
               <Trash2 className="h-4 w-4" />
-              <span>{confirmDelete ? 'Bấm lần nữa để xác nhận Xóa' : 'Xóa giao dịch'}</span>
+              <span>{confirmDelete ? t('quickAdd.deleteConfirm') : t('quickAdd.deleteBtn')}</span>
             </button>
           )}
         </div>
@@ -688,7 +718,7 @@ export function QuickAddSheet() {
             <button
               type="button"
               onClick={() => dispatchKeypad({ type: 'BACKSPACE' })}
-              aria-label="Xóa một số"
+              aria-label={t('quickAdd.backspaceAria')}
               className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-slate-300 bg-slate-200/90 text-slate-700 shadow-sm active:translate-y-0.5 active:bg-slate-300"
             >
               <Delete className="h-5 w-5" />
@@ -705,7 +735,7 @@ export function QuickAddSheet() {
             {pendingOp ? (
               <button
                 type="button"
-                aria-label="Tính kết quả"
+                aria-label={t('quickAdd.evaluate')}
                 onClick={() => dispatchKeypad({ type: 'EVALUATE' })}
                 className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-amber-700 bg-gradient-to-br from-amber-500 to-orange-500 text-2xl font-extrabold text-white shadow-sm transition active:translate-y-0.5 active:scale-95"
               >
@@ -724,7 +754,7 @@ export function QuickAddSheet() {
                       : 'border-blue-700 bg-gradient-to-br from-blue-500 to-indigo-600'
                 }`}
               >
-                {submitting ? '...' : 'Lưu'}
+                {submitting ? '...' : t('quickAdd.save')}
               </button>
             )}
 
@@ -738,17 +768,17 @@ export function QuickAddSheet() {
             ))}
             <button
               type="button"
-              aria-label="Cộng"
+              aria-label={t('quickAdd.plusAria')}
               onClick={() => dispatchKeypad({ type: 'OPERATOR', operator: '+' })}
               className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-blue-200 bg-blue-50 text-transfer shadow-sm active:translate-y-0.5 active:bg-blue-100"
             >
               <Plus className="h-5 w-5 stroke-[2.5]" />
             </button>
 
-            {/* Row 4: C | 0 | 000 | - */}
+            {/* Row 4: C | 0 | 000 or 00 | - */}
             <button
               type="button"
-              aria-label="Xóa hết"
+              aria-label={t('quickAdd.clearAria')}
               onClick={() => dispatchKeypad({ type: 'CLEAR' })}
               className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-rose-200 bg-rose-50 text-base font-extrabold text-expense shadow-sm active:translate-y-0.5 active:bg-rose-100"
             >
@@ -760,14 +790,18 @@ export function QuickAddSheet() {
             />
             <button
               type="button"
-              onClick={() => dispatchKeypad({ type: 'TRIPLE_ZERO' })}
+              onClick={() =>
+                dispatchKeypad({
+                  type: currencySpec.keypadZeroKey === '00' ? 'DOUBLE_ZERO' : 'TRIPLE_ZERO',
+                })
+              }
               className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-slate-200 bg-white text-base font-extrabold text-slate-700 shadow-sm ring-1 ring-slate-200/80 active:translate-y-0.5 active:bg-slate-100"
             >
-              000
+              {currencySpec.keypadZeroKey}
             </button>
             <button
               type="button"
-              aria-label="Trừ"
+              aria-label={t('quickAdd.minusAria')}
               onClick={() => dispatchKeypad({ type: 'OPERATOR', operator: '-' })}
               className="flex h-[52px] items-center justify-center rounded-2xl border-b-2 border-blue-200 bg-blue-50 text-transfer shadow-sm active:translate-y-0.5 active:bg-blue-100"
             >

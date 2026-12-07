@@ -1,7 +1,7 @@
 import type { ISqliteDriver } from '../db/types';
+import { formatActiveMoney, getActiveCurrencySpec, t } from '../i18n';
 import type { AccountService } from './accountService';
 import type { CompanyProgressionService } from './companyProgressionService';
-import { formatVnd } from './formatters';
 import type { SimulationBus } from './simulationBus';
 import type { OfficeJobEvent, RewardOutcome, SavingGoalView } from './types';
 
@@ -257,16 +257,23 @@ export class SavingGoalService {
       reward = await this.progression.grantBonusReward(GOAL_COMPLETE_XP, GOAL_COMPLETE_COINS);
     }
 
+    const spec = getActiveCurrencySpec();
     const evt: OfficeJobEvent = {
       jobId: `job_goal_${crypto.randomUUID()}`,
       transactionId: id,
       txType: 'TRANSFER',
       amount,
-      tier: justCompleted ? 'LARGE' : amount >= 1_000_000 ? 'MEDIUM' : 'SMALL',
+      tier: justCompleted
+        ? 'LARGE'
+        : amount >= spec.tierLargeThreshold
+          ? 'MEDIUM'
+          : 'SMALL',
       carryVisual: justCompleted ? 'SUITCASE_CASH' : 'CASH_STACK',
       route: account.type === 'CASH' ? ['RECEPTION', 'VAULT'] : ['TREASURY', 'VAULT'],
       floatingText: {
-        text: justCompleted ? '🎯 Đạt 100% Hũ Tiết Kiệm!' : `Hũ +${formatVnd(amount)}`,
+        text: justCompleted
+          ? t('sim.goalCompletedFloating')
+          : t('sim.goalAllocateFloating', { amount: formatActiveMoney(amount) }),
         tone: 'INCOME',
       },
       createdAt: Date.now(),

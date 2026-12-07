@@ -1,31 +1,19 @@
 import type { ISqliteDriver } from '../db/types';
+import {
+  formatActiveMoney,
+  getActiveCurrencySpec,
+  getLocalizedNoteSuggestions,
+  localizeCategoryName,
+  t,
+} from '../i18n';
 import type { AccountService } from './accountService';
 import {
-  formatVnd,
   getPreviousMonthKey,
   getTodayIsoDate,
   isValidIsoDate,
   isValidMonthKey,
 } from './formatters';
 import type { CfoAdvisoryItem, CfoInsightSummary } from './types';
-
-const DEFAULT_NOTE_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
-  cat_exp_food: ['Ăn sáng', 'Cà phê', 'Ăn trưa', 'Ăn tối', 'Trà sữa', 'Đi chợ'],
-  cat_exp_transport: ['Đổ xăng', 'Gửi xe', 'Grab / Taxi', 'Rửa xe', 'Bảo dưỡng'],
-  cat_exp_shopping: ['Siêu thị', 'Đồ gia dụng', 'Quần áo', 'Mua online'],
-  cat_exp_bills: ['Tiền điện', 'Tiền nước', 'Internet', 'Cước điện thoại', 'Phí quản lý'],
-  cat_exp_entertainment: ['Xem phim', 'Tụ tập bạn bè', 'Game / Giải trí', 'Du lịch'],
-  cat_exp_housing: ['Tiền thuê nhà', 'Sửa chữa nhà', 'Nội thất'],
-  cat_exp_education: ['Mua sách', 'Khóa học', 'Học phí'],
-  cat_exp_health: ['Mua thuốc', 'Khám sức khỏe', 'Thể thao'],
-  cat_exp_other: ['Hiếu hỉ', 'Quà tặng', 'Phát sinh'],
-  cat_inc_salary: ['Lương tháng', 'Phụ cấp', 'Tạm ứng lương'],
-  cat_inc_bonus: ['Thưởng dự án', 'Thưởng hiệu suất', 'Hoa hồng'],
-  cat_inc_business: ['Doanh thu bán hàng', 'Thu khách lẻ', 'Chốt đơn'],
-  cat_inc_invest: ['Lãi tiết kiệm', 'Cổ tức', 'Chốt lời'],
-  cat_inc_gift: ['Quà mừng', 'Lì xì', 'Người thân gửi'],
-  cat_inc_other: ['Hoàn tiền', 'Thu nhập phụ'],
-};
 
 interface CategorySumRow {
   category_id: string;
@@ -175,14 +163,15 @@ export class CfoInsightService {
       }
     }
 
+    const spikeMinThreshold = getActiveCurrencySpec().spikeMinThreshold;
     const spikingCategories: CfoInsightSummary['spikingCategories'] = [];
     for (const [categoryId, entry] of catById.entries()) {
-      if (entry.current < 200_000 || entry.priors.length === 0) continue;
+      if (entry.current < spikeMinThreshold || entry.priors.length === 0) continue;
       const avg = entry.priors.reduce((s, v) => s + v, 0) / entry.priors.length;
       if (avg > 0 && entry.current >= avg * 1.35) {
         spikingCategories.push({
           categoryId,
-          categoryName: entry.name,
+          categoryName: localizeCategoryName(categoryId, entry.name),
           currentAmount: entry.current,
           prev3MonthAvg: Math.round(avg),
           increasePct: Math.round(((entry.current - avg) / avg) * 100),
@@ -199,12 +188,15 @@ export class CfoInsightService {
         tone: safeToSpendToday > 0 ? 'GOOD' : 'DANGER',
         title:
           safeToSpendToday > 0
-            ? `Hạn mức chi hôm nay: ${formatVnd(safeToSpendToday)}/ngày`
-            : 'Đã cạn hạn mức chi tiêu an toàn tháng này',
+            ? t('cfo.dailyLimitOkTitle', { amount: formatActiveMoney(safeToSpendToday) })
+            : t('cfo.dailyLimitZeroTitle'),
         detail:
           totalBudgetLimit > 0
-            ? `Tính trên ngân sách còn lại (${formatVnd(discretionaryPoolRemaining)}) chia ${remainingDays} ngày cuối tháng.`
-            : `Giữ tối thiểu 20% tiết kiệm từ thu nhập, chia đều cho ${remainingDays} ngày còn lại.`,
+            ? t('cfo.dailyLimitBudgetDetail', {
+                amount: formatActiveMoney(discretionaryPoolRemaining),
+                days: remainingDays,
+              })
+            : t('cfo.dailyLimitIncomeDetail', { days: remainingDays }),
       });
     }
 
@@ -213,8 +205,11 @@ export class CfoInsightService {
       advisories.push({
         id: 'adv_spike',
         tone: 'WARN',
-        title: `Mục "${top.categoryName}" tăng +${top.increasePct}%`,
-        detail: `Đã chi ${formatVnd(top.currentAmount)} (trung bình các tháng trước: ${formatVnd(top.prev3MonthAvg)}).`,
+        title: t('cfo.spikeTitle', { category: top.categoryName, pct: top.increasePct }),
+        detail: t('cfo.spikeDetail', {
+          current: formatActiveMoney(top.currentAmount),
+          avg: formatActiveMoney(top.prev3MonthAvg),
+        }),
       });
     }
 
@@ -223,9 +218,15 @@ export class CfoInsightService {
       tone: projectedMonthEndNet >= 0 ? 'GOOD' : 'DANGER',
       title:
         projectedMonthEndNet >= 0
-          ? `Dự báo cuối tháng dương ${formatVnd(projectedMonthEndNet)}`
-          : `Cảnh báo thâm hụt dự kiến ${formatVnd(projectedMonthEndNet)}`,
-      detail: `Tốc độ chi hiện tại ~${formatVnd(dailyBurnRate)}/ngày${upcomingRecurringExpense > 0 ? ` (đã trừ ${formatVnd(upcomingRecurringExpense)} hóa đơn định kỳ sắp tới)` : ''}.`,
+          ? t('cfo.projPositiveTitle', { amount: formatActiveMoney(projectedMonthEndNet) })
+          : t('cfo.projNegativeTitle', { amount: formatActiveMoney(projectedMonthEndNet) }),
+      detail:
+        upcomingRecurringExpense > 0
+          ? t('cfo.projDetailRecurring', {
+              rate: formatActiveMoney(dailyBurnRate),
+              recurring: formatActiveMoney(upcomingRecurringExpense),
+            })
+          : t('cfo.projDetail', { rate: formatActiveMoney(dailyBurnRate) }),
     });
 
     return {
@@ -266,7 +267,7 @@ export class CfoInsightService {
       }
     }
 
-    const defaults = DEFAULT_NOTE_SUGGESTIONS[categoryId] ?? [];
+    const defaults = getLocalizedNoteSuggestions(categoryId);
     for (const d of defaults) {
       if (results.length >= safeLimit) break;
       const key = d.toLowerCase();

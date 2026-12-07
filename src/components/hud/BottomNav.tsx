@@ -1,4 +1,5 @@
 import { BarChart3, Clock, Plus, Settings, Store } from 'lucide-react';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore, type AppTab } from '../../store/useAppStore';
 
 export function BottomNav() {
@@ -7,6 +8,7 @@ export function BottomNav() {
   const claimableAchievementCount = useAppStore((s) => s.claimableAchievementCount);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const openQuickAdd = useAppStore((s) => s.openQuickAdd);
+  const { t } = useI18n();
 
   const handleTabClick = (tab: AppTab) => {
     void setActiveTab(activeTab === tab ? 'OFFICE' : tab);
@@ -19,13 +21,13 @@ export function BottomNav() {
     >
       <div className="mx-auto grid max-w-md grid-cols-5 items-end">
         <NavButton
-          label="Lịch sử"
+          label={t('nav.history')}
           active={activeTab === 'HISTORY'}
           icon={<Clock className="h-5 w-5" />}
           onClick={() => handleTabClick('HISTORY')}
         />
         <NavButton
-          label="Báo cáo"
+          label={t('nav.reports')}
           active={activeTab === 'REPORTS'}
           icon={<BarChart3 className="h-5 w-5" />}
           onClick={() => handleTabClick('REPORTS')}
@@ -35,7 +37,7 @@ export function BottomNav() {
           <button
             type="button"
             onClick={() => openQuickAdd(null)}
-            aria-label="Thêm giao dịch"
+            aria-label={t('nav.quickAddAria')}
             className="-mt-6 flex h-14 w-14 items-center justify-center rounded-full border-b-4 border-teal-700 bg-gradient-to-br from-emerald-500 via-teal-500 to-blue-600 text-white shadow-lg shadow-teal-600/35 ring-4 ring-white transition active:translate-y-0.5 active:scale-95"
           >
             <Plus className="h-7 w-7 stroke-[2.75]" />
@@ -43,14 +45,14 @@ export function BottomNav() {
         </div>
 
         <NavButton
-          label="Cửa hàng"
+          label={t('nav.shop')}
           active={activeTab === 'SHOP'}
           badge={claimableQuestCount + claimableAchievementCount > 0}
           icon={<Store className="h-5 w-5" />}
           onClick={() => handleTabClick('SHOP')}
         />
         <NavButton
-          label="Cài đặt"
+          label={t('nav.settings')}
           active={activeTab === 'SETTINGS'}
           icon={<Settings className="h-5 w-5" />}
           onClick={() => handleTabClick('SETTINGS')}
@@ -73,7 +75,7 @@ function NavButton({ label, active, badge = false, icon, onClick }: NavButtonPro
     <button
       type="button"
       onClick={onClick}
-      className={`relative mx-0.5 flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[11px] font-medium transition active:scale-95 ${
+      className={`relative mx-0.5 flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl py-1.5 text-[10px] font-medium transition active:scale-95 ${
         active
           ? 'bg-blue-50 font-bold text-blue-700 ring-1 ring-blue-100'
           : 'text-slate-500'
@@ -85,7 +87,7 @@ function NavButton({ label, active, badge = false, icon, onClick }: NavButtonPro
           <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-expense ring-2 ring-white" />
         )}
       </div>
-      <span>{label}</span>
+      <span className="max-w-full truncate px-0.5">{label}</span>
     </button>
   );
 }

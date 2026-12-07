@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, List, Search } from 'lucide-react';
 import {
-  formatVnd,
   getNextMonthKey,
   getPreviousMonthKey,
   getTodayIsoDate,
 } from '../../domain/formatters';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { CalendarHeatmapView } from './CalendarHeatmapView';
@@ -21,6 +21,7 @@ export function HistoryScreen() {
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
   const openQuickAdd = useAppStore((s) => s.openQuickAdd);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const { t, formatMoney, localizeAccountName, localizeCategoryName } = useI18n();
 
   const today = getTodayIsoDate();
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
@@ -47,24 +48,24 @@ export function HistoryScreen() {
           className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 active:scale-95"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Văn phòng</span>
+          <span>{t('app.backToOffice')}</span>
         </button>
 
         <div className="flex items-center gap-1 rounded-full bg-white px-2 py-1 ring-1 ring-slate-200">
           <button
             type="button"
-            aria-label="Tháng trước"
+            aria-label={t('history.prevMonthAria')}
             onClick={() => void setSelectedMonth(getPreviousMonthKey(selectedMonthKey))}
             className="rounded-full p-1 text-slate-600 active:bg-slate-100"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <span className="min-w-[88px] text-center text-xs font-bold text-slate-800">
-            Tháng {Number(month)}/{year}
+            {t('history.monthHeading', { month: Number(month), year })}
           </span>
           <button
             type="button"
-            aria-label="Tháng sau"
+            aria-label={t('history.nextMonthAria')}
             onClick={() => void setSelectedMonth(getNextMonthKey(selectedMonthKey))}
             className="rounded-full p-1 text-slate-600 active:bg-slate-100"
           >
@@ -81,7 +82,7 @@ export function HistoryScreen() {
             type="search"
             value={historySearchQuery}
             onChange={(e) => void setHistoryFilter({ searchQuery: e.target.value })}
-            placeholder="Tìm ghi chú, danh mục (gõ không dấu OK)..."
+            placeholder={t('history.searchPlaceholder')}
             className="w-full rounded-2xl bg-white py-2.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
           />
         </div>
@@ -90,24 +91,24 @@ export function HistoryScreen() {
           <button
             type="button"
             onClick={() => setViewMode('LIST')}
-            aria-label="Xem dạng danh sách"
+            aria-label={t('history.listViewAria')}
             className={`inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
               viewMode === 'LIST' ? 'bg-slate-900 text-white' : 'text-slate-600'
             }`}
           >
             <List className="h-3.5 w-3.5" />
-            <span>Danh sách</span>
+            <span>{t('history.listLabel')}</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('CALENDAR')}
-            aria-label="Xem lịch tháng"
+            aria-label={t('history.calendarViewAria')}
             className={`inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
               viewMode === 'CALENDAR' ? 'bg-slate-900 text-white' : 'text-slate-600'
             }`}
           >
             <CalendarDays className="h-3.5 w-3.5" />
-            <span>Lịch tháng</span>
+            <span>{t('history.calendarLabel')}</span>
           </button>
         </div>
       </div>
@@ -123,7 +124,7 @@ export function HistoryScreen() {
               : 'bg-white text-slate-600 ring-1 ring-slate-200'
           }`}
         >
-          Tất cả ví
+          {t('history.allWallets')}
         </button>
         {accounts.map((acc) => (
           <button
@@ -136,7 +137,7 @@ export function HistoryScreen() {
                 : 'bg-white text-slate-600 ring-1 ring-slate-200'
             }`}
           >
-            {acc.name}
+            {localizeAccountName(acc.id, acc.name)}
           </button>
         ))}
       </div>
@@ -155,10 +156,8 @@ export function HistoryScreen() {
           />
         ) : historyGroups.length === 0 ? (
           <div className="rounded-3xl bg-white p-8 text-center ring-1 ring-slate-200">
-            <p className="text-sm font-semibold text-slate-700">Chưa có giao dịch nào</p>
-            <p className="mt-1 text-xs text-slate-400">
-              Bấm nút + bên dưới để ghi nhận thu chi đầu tiên
-            </p>
+            <p className="text-sm font-semibold text-slate-700">{t('history.emptyMonth')}</p>
+            <p className="mt-1 text-xs text-slate-400">{t('history.emptyHint')}</p>
           </div>
         ) : (
           historyGroups.map((group) => (
@@ -169,18 +168,18 @@ export function HistoryScreen() {
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-3.5 py-2">
                 <span className="text-xs font-bold text-slate-700">
                   {group.date === today
-                    ? 'Hôm nay'
+                    ? t('app.today')
                     : group.date.split('-').reverse().join('/')}
                 </span>
                 <div className="flex items-center gap-2 text-[11px] font-semibold">
                   {group.dailyIncome > 0 && (
                     <span className="text-income">
-                      {hideBalance ? '******' : formatVnd(group.dailyIncome, { showPlus: true })}
+                      {formatMoney(group.dailyIncome, { showPlus: true, hidden: hideBalance })}
                     </span>
                   )}
                   {group.dailyExpense > 0 && (
                     <span className="text-expense">
-                      {hideBalance ? '******' : formatVnd(-group.dailyExpense)}
+                      {formatMoney(-group.dailyExpense, { hidden: hideBalance })}
                     </span>
                   )}
                 </div>
@@ -189,17 +188,19 @@ export function HistoryScreen() {
               <div className="divide-y divide-slate-100">
                 {group.items.map((tx) => {
                   const isTransfer = tx.type === 'TRANSFER';
+                  const srcAcc = localizeAccountName(tx.accountId, tx.accountName);
+                  const dstAcc = tx.toAccountId
+                    ? localizeAccountName(tx.toAccountId, tx.toAccountName ?? '')
+                    : tx.toAccountName ?? '';
                   const title = isTransfer
-                    ? `Chuyển: ${tx.accountName} → ${tx.toAccountName ?? ''}`
-                    : (tx.categoryName ?? 'Khác');
+                    ? t('history.transferTitle', { from: srcAcc, to: dstAcc })
+                    : localizeCategoryName(tx.categoryId, tx.categoryName) ||
+                      t('history.transferLabel');
                   const badgeColor = isTransfer ? '#2563EB' : (tx.categoryColor ?? '#64748B');
-                  const amountText = hideBalance
-                    ? '****** đ'
-                    : tx.type === 'INCOME'
-                      ? formatVnd(tx.amount, { showPlus: true })
-                      : tx.type === 'EXPENSE'
-                        ? formatVnd(-tx.amount)
-                        : formatVnd(tx.amount);
+                  const amountText = formatMoney(
+                    tx.type === 'EXPENSE' ? -tx.amount : tx.amount,
+                    { showPlus: tx.type === 'INCOME', hidden: hideBalance }
+                  );
                   const amountTone =
                     tx.type === 'INCOME'
                       ? 'text-income'
@@ -227,7 +228,7 @@ export function HistoryScreen() {
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-bold text-slate-900">{title}</p>
                           <p className="truncate text-[11px] text-slate-500">
-                            {tx.note ? `${tx.note} • ${tx.accountName}` : tx.accountName}
+                            {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
                           </p>
                         </div>
                       </div>

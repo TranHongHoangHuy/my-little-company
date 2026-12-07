@@ -12,6 +12,7 @@ import {
 import * as THREE from 'three';
 import { getTodayIsoDate } from '../../domain/formatters';
 import type { StaffAccessory } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
   buildSmartHuddleQuotes,
@@ -23,7 +24,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { ChibiCharacterMesh } from './ChibiCharacterMesh';
 import { IsometricCameraRig, type CameraTargetState } from './IsometricCameraRig';
 import {
-  LIGHTING_MODE_LABELS,
+  getLightingModeLabel,
   LIGHTING_PRESETS,
   resolveEffectiveLighting,
   type EffectiveLightingPreset,
@@ -304,6 +305,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
+  const { t, localizeLevelTitle } = useI18n();
 
   const [stageToast, setStageToast] = useState<string | null>(null);
   const stageToastTimerRef = useRef<number | null>(null);
@@ -496,9 +498,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       const msg =
         outcome.awardedCoins > 0
           ? outcome.leveledUp
-            ? `🎉 Họp nhanh: +${outcome.awardedXp} XP, +${outcome.awardedCoins} Xu • Lên Cấp ${outcome.newLevel}!`
-            : `🎉 Họp giao ban: +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu!`
-          : '📣 Toàn đội họp nhanh! (Đã nhận thưởng hôm nay)';
+            ? `${t('office.huddleToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })} • ${t('hud.levelShort', { level: outcome.newLevel })}!`
+            : t('office.huddleToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })
+          : t('office.huddleAlreadyToast');
       showStageToast(msg, 2800);
     } catch {
       // ignore if store not initialized
@@ -508,7 +510,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const handleCycleLighting = async () => {
     try {
       const nextMode = await cycleLightingMode();
-      showStageToast(`Ánh sáng: ${LIGHTING_MODE_LABELS[nextMode]}`, 1500);
+      showStageToast(t('office.lightingToast', { mode: getLightingModeLabel(nextMode) }), 1500);
     } catch {
       // ignore if store not initialized
     }
@@ -541,9 +543,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         fallback={
           <div className="flex h-full items-center justify-center p-6 text-center">
             <div className="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-              <p className="text-sm font-bold text-slate-900">Văn phòng 3D thu nhỏ</p>
+              <p className="text-sm font-bold text-slate-900">{t('office.webglFallbackTitle')}</p>
               <p className="mt-1 text-xs text-slate-500">
-                Thiết bị không hỗ trợ WebGL. Các tính năng tài chính vẫn hoạt động đầy đủ.
+                {t('office.webglFallbackDesc')}
               </p>
             </div>
           </div>
@@ -612,11 +614,11 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           type="button"
           onPointerDown={stopTouch}
           onClick={() => setPhotoMode(false)}
-          aria-label="Thoát chế độ chụp ảnh"
+          aria-label={t('office.exitPhotoModeAria')}
           className="pointer-events-auto absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-3 py-1.5 text-xs font-bold text-white shadow-md ring-1 ring-white/25 backdrop-blur-md active:scale-95"
         >
           <EyeOff className="h-3.5 w-3.5" />
-          <span>Thoát chụp ảnh</span>
+          <span>{t('office.exitPhotoMode')}</span>
         </button>
       ) : (
         <>
@@ -627,10 +629,12 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
               className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-              <span className="truncate">{companyState?.levelTitle ?? 'Small Office'}</span>
+              <span className="truncate">
+                {localizeLevelTitle(companyLevel, companyState?.levelTitle ?? 'Small Office')}
+              </span>
               <span className="shrink-0 text-slate-300">•</span>
               <span className="shrink-0 whitespace-nowrap text-blue-700">
-                {officeModifiers.effectiveMaxStaff} NV
+                {t('office.staffCount', { count: officeModifiers.effectiveMaxStaff })}
               </span>
             </div>
 
@@ -638,11 +642,11 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
               <button
                 type="button"
                 onClick={() => void handleDailyHuddle()}
-                aria-label="Họp giao ban hàng ngày"
+                aria-label={t('office.huddleAria')}
                 className="relative inline-flex items-center gap-1 whitespace-nowrap rounded-full border-b-2 border-emerald-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-700 shadow-sm ring-1 ring-emerald-100 active:scale-95"
               >
                 <Users className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Họp nhanh</span>
+                <span>{t('office.huddleBtn')}</span>
                 {!hasHuddledToday && (
                   <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white" />
                 )}
@@ -652,7 +656,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                 <button
                   type="button"
                   onClick={() => void handleCycleLighting()}
-                  aria-label="Đổi ánh sáng ngày đêm"
+                  aria-label={t('office.lightingAria')}
                   className="relative inline-flex items-center justify-center px-2 py-1 text-slate-700 active:scale-95"
                 >
                   {lightingIcon}
@@ -669,7 +673,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                     setSelectedStaffId(null);
                     setPhotoMode(true);
                   }}
-                  aria-label="Chế độ chụp ảnh 3D"
+                  aria-label={t('office.photoModeAria')}
                   className="inline-flex items-center justify-center px-2 py-1 text-slate-600 active:scale-95"
                 >
                   <Camera className="h-3.5 w-3.5" />
@@ -709,7 +713,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                   : 'bg-white/80 text-slate-500 ring-slate-200/70'
               }`}
             >
-              Chạm nhân viên để xem hồ sơ • Vuốt & chụm để điều khiển
+              {t('office.bottomHint')}
             </div>
           )}
         </>

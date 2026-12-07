@@ -1,3 +1,4 @@
+import { detectSystemLanguage, getDefaultCurrencyForLanguage } from '../i18n';
 import type { ISqliteDriver } from './types';
 
 export const DEFAULT_ACCOUNTS = [
@@ -64,10 +65,11 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
   const existingAccounts = await driver.query<{ cnt: number }>(
     'SELECT COUNT(*) AS cnt FROM accounts'
   );
+  const isFreshInstall = (existingAccounts[0]?.cnt ?? 0) === 0;
   const now = new Date().toISOString();
 
   await driver.transaction(async () => {
-    if ((existingAccounts[0]?.cnt ?? 0) === 0) {
+    if (isFreshInstall) {
       for (const acc of DEFAULT_ACCOUNTS) {
         await driver.run(
           `INSERT INTO accounts (id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at)
@@ -100,6 +102,23 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
       await driver.run(
         'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
         [key, value]
+      );
+    }
+
+    if (isFreshInstall) {
+      const isTestEnv =
+        typeof import.meta !== 'undefined' &&
+        (import.meta as { env?: { MODE?: string } }).env?.MODE === 'test';
+      const initialLang = isTestEnv ? 'vi' : detectSystemLanguage();
+      const initialCurrency = isTestEnv ? 'VND' : getDefaultCurrencyForLanguage(initialLang);
+
+      await driver.run(
+        'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
+        ['language', initialLang]
+      );
+      await driver.run(
+        'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
+        ['currency', initialCurrency]
       );
     }
   });

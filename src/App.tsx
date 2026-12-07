@@ -9,6 +9,7 @@ import { ReportsScreen } from './components/reports/ReportsScreen';
 import { PinLockScreen } from './components/security/PinLockScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
 import { ShopAndQuestsScreen } from './components/shop/ShopAndQuestsScreen';
+import { useI18n } from './i18n/useI18n';
 import { useAppStore } from './store/useAppStore';
 
 const Office3DStage = lazy(() =>
@@ -26,8 +27,10 @@ export function App() {
   const activeTab = useAppStore((s) => s.activeTab);
   const photoMode = useAppStore((s) => s.photoMode);
   const quickAddOpen = useAppStore((s) => s.quickAddOpen);
+  const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const initApp = useAppStore((s) => s.initApp);
   const lockApp = useAppStore((s) => s.lockApp);
+  const { t } = useI18n();
 
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -66,7 +69,7 @@ export function App() {
     return (
       <main className="flex h-full w-full flex-col items-center justify-center bg-slate-50 p-6 text-center">
         <div className="max-w-sm rounded-3xl bg-white p-6 shadow-sm ring-1 ring-rose-200">
-          <h1 className="text-base font-bold text-expense">Không thể khởi tạo sổ tài chính</h1>
+          <h1 className="text-base font-bold text-expense">{t('app.initError')}</h1>
           <p className="mt-2 text-xs text-slate-600">{initError}</p>
         </div>
       </main>
@@ -77,8 +80,8 @@ export function App() {
     return (
       <main className="flex h-full w-full flex-col items-center justify-center bg-slate-50 p-6 text-center">
         <div className="rounded-3xl bg-white px-6 py-5 shadow-sm ring-1 ring-slate-200">
-          <p className="text-sm font-bold text-slate-900">My Little Company</p>
-          <p className="mt-1 text-xs text-slate-500">Đang mở sổ sách công ty...</p>
+          <p className="text-sm font-bold text-slate-900">{t('app.name')}</p>
+          <p className="mt-1 text-xs text-slate-500">{t('app.loading')}</p>
         </div>
       </main>
     );
@@ -105,12 +108,13 @@ export function App() {
             }`}
           >
             <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
-              <p className="text-xs font-bold text-slate-800">Đang dựng văn phòng 3D...</p>
+              <p className="text-xs font-bold text-slate-800">{t('app.loading3d')}</p>
             </div>
           </div>
         }
       >
         <Office3DStage
+          key={activeCompanyId}
           visible={activeTab === 'OFFICE'}
           paused={activeTab !== 'OFFICE' || quickAddOpen}
         />

@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { localizeCategoryName, t } from '../i18n';
 import { getPreviousMonthKey, isValidMonthKey } from './formatters';
 import type {
   CategoryBreakdownItem,
@@ -137,7 +138,7 @@ export class ReportService {
         totalIncome > 0 ? Math.round((netSavings / totalIncome) * 1000) / 10 : 0;
       return {
         monthKey: mk,
-        label: `T${Number(mStr)}/${yStr.slice(2)}`,
+        label: t('reports.monthShortLabel', { month: Number(mStr), year: yStr.slice(2) }),
         totalIncome,
         totalExpense,
         netSavings,
@@ -195,7 +196,7 @@ export class ReportService {
     const topItem = monthly.categoryBreakdown[0];
     const topExpenseCategory = topItem
       ? {
-          name: topItem.categoryName,
+          name: localizeCategoryName(topItem.categoryId, topItem.categoryName),
           amount: topItem.amount,
           percentage: topItem.percentage,
         }
@@ -206,7 +207,7 @@ export class ReportService {
         monthKey,
         grade: 'B',
         score: 50,
-        headline: 'Chưa phát sinh giao dịch trong tháng — sẵn sàng khởi động sổ sách!',
+        headline: t('ceo.headline.empty'),
         totalIncome: 0,
         totalExpense: 0,
         netSavings: 0,
@@ -219,7 +220,7 @@ export class ReportService {
         activeGoalsCount,
         completedGoalsCount,
         totalSavedInGoals,
-        highlights: ['Ghi nhận thu chi đầu tiên để hệ thống tổng hợp đánh giá CEO.'],
+        highlights: [t('ceo.highlight.empty')],
       };
     }
 
@@ -238,28 +239,33 @@ export class ReportService {
     const score = Math.min(100, savingsPts + budgetPts + habitPts);
 
     let grade: CeoGrade = 'C';
-    let headline = 'Công ty vận hành ổn định — chú ý cân đối dòng tiền chi tiêu.';
+    let headline = t('ceo.headline.C');
     if (score >= 85) {
       grade = 'S';
-      headline = 'Điều hành xuất sắc! Thặng dư tốt và kỷ luật tài chính vững vàng.';
+      headline = t('ceo.headline.S');
     } else if (score >= 70) {
       grade = 'A';
-      headline = 'Sức khỏe tài chính tích cực, kiểm soát chi tiêu hiệu quả.';
+      headline = t('ceo.headline.A');
     } else if (score >= 50) {
       grade = 'B';
-      headline = 'Nhịp ghi chép đều đặn, tiếp tục tối ưu các khoản chi lớn.';
+      headline = t('ceo.headline.B');
     }
 
     const highlights: string[] = [];
     if (monthly.totalIncome > 0) {
-      highlights.push(`Tỷ lệ tiết kiệm tháng đạt ${savingsRatePct}% trên tổng thu nhập.`);
+      highlights.push(t('ceo.highlight.savingsRate', { pct: savingsRatePct }));
     }
     if (budgetsTotal > 0) {
-      highlights.push(`Giữ vững ${budgetsWithinLimit}/${budgetsTotal} hạn mức ngân sách đã đặt.`);
+      highlights.push(
+        t('ceo.highlight.budgets', { within: budgetsWithinLimit, total: budgetsTotal })
+      );
     }
     if (topExpenseCategory) {
       highlights.push(
-        `Nhóm chi nhiều nhất: ${topExpenseCategory.name} (${topExpenseCategory.percentage}%).`
+        t('ceo.highlight.topExpense', {
+          name: topExpenseCategory.name,
+          pct: topExpenseCategory.percentage,
+        })
       );
     }
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { soundManager } from '../audio/soundManager';
-import { createAppDatabase, type AppDatabase } from '../db/database';
+import { createAppDatabase, deleteAppDatabase, type AppDatabase } from '../db/database';
 import type { ISqliteDriver } from '../db/types';
 import { AccountService } from '../domain/accountService';
 import { AchievementService } from '../domain/achievementService';
@@ -9,6 +9,12 @@ import { BudgetService } from '../domain/budgetService';
 import { CategoryService } from '../domain/categoryService';
 import { CfoInsightService } from '../domain/cfoInsightService';
 import { CompanyProgressionService } from '../domain/companyProgressionService';
+import {
+  CompanyRegistryStorage,
+  DEFAULT_COMPANY_ID,
+  type CompanyProfile,
+  type GlobalAppPreferences,
+} from '../domain/companyRegistry';
 import { DebtService } from '../domain/debtService';
 import { getTodayIsoDate } from '../domain/formatters';
 import { LedgerService, type TransactionInput } from '../domain/ledgerService';
@@ -25,6 +31,13 @@ import {
 import { ShopService } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
 import { StaffStatsService } from '../domain/staffStatsService';
+import {
+  getDefaultCurrencyForLanguage,
+  isValidLanguageCode,
+  setActiveLocale,
+  type CurrencyCode,
+  type LanguageCode,
+} from '../i18n';
 import type {
   AccountType,
   AccountWithBalance,
@@ -99,6 +112,10 @@ export interface AppStoreState {
   officeModifiers: OfficeModifiers;
   settings: AppSettingsState;
 
+  companies: CompanyProfile[];
+  activeCompanyId: string;
+  isSwitchingCompany: boolean;
+
   pinEnabled: boolean;
   pinLength: number;
   isLocked: boolean;
@@ -123,6 +140,8 @@ export interface AppStoreState {
   setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
   setLightingMode: (mode: LightingMode) => Promise<void>;
   cycleLightingMode: () => Promise<LightingMode>;
+  setLanguage: (lang: LanguageCode) => Promise<void>;
+  setCurrency: (currency: CurrencyCode) => Promise<void>;
   setSimSpeed: (speed: SimSpeed) => void;
   setPhotoMode: (enabled: boolean) => void;
   subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
@@ -254,6 +273,15 @@ export interface AppStoreState {
   restoreBackupJson: (jsonText: string) => Promise<{ accountCount: number; transactionCount: number }>;
   exportTransactionsCsv: () => Promise<string>;
   refreshAll: () => Promise<void>;
+
+  switchCompany: (companyId: string) => Promise<void>;
+  createCompany: (input: {
+    name: string;
+    color?: string;
+    currency?: CurrencyCode;
+  }) => Promise<CompanyProfile>;
+  updateCompany: (companyId: string, input: { name: string; color?: string }) => Promise<void>;
+  deleteCompany: (companyId: string) => Promise<void>;
 }
 
 interface ServiceContainer {
@@ -285,6 +313,8 @@ const DEFAULT_SETTINGS_STATE: AppSettingsState = {
   bgmEnabled: true,
   batterySaver: false,
   lightingMode: 'AUTO',
+  language: 'vi',
+  currency: 'VND',
   lastAccountId: 'acc_cash',
   lastExpenseCategoryId: 'cat_exp_food',
   lastIncomeCategoryId: 'cat_inc_salary',
@@ -296,8 +326,70 @@ const DEFAULT_MODIFIERS: OfficeModifiers = {
   equipmentSpeedFactor: 1,
 };
 
+async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<GlobalAppPreferences> {
+  const rows = await driver.query<{ key: string; value: string }>(
+    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'pin_hash', 'pin_salt', 'pin_length')"
+  );
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const rawLang = map.get('language');
+  const pinHash = map.get('pin_hash') ?? null;
+  const pinSalt = map.get('pin_salt') ?? null;
+  const rawPinLen = map.get('pin_length');
+  const pinLength = rawPinLen ? Number(rawPinLen) : null;
+  return {
+    language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
+    sfxEnabled: map.get('sfx_enabled') !== 'false',
+    bgmEnabled: map.get('bgm_enabled') !== 'false',
+    batterySaver: map.get('battery_saver') === 'true',
+    pinHash,
+    pinSalt,
+    pinLength: pinLength && Number.isFinite(pinLength) ? pinLength : null,
+  };
+}
+
+async function applyGlobalPrefsToDb(
+  driver: ISqliteDriver,
+  prefs: GlobalAppPreferences
+): Promise<void> {
+  const entries: Array<[string, string]> = [];
+  if (prefs.language) entries.push(['language', prefs.language]);
+  if (typeof prefs.sfxEnabled === 'boolean') {
+    entries.push(['sfx_enabled', prefs.sfxEnabled ? 'true' : 'false']);
+  }
+  if (typeof prefs.bgmEnabled === 'boolean') {
+    entries.push(['bgm_enabled', prefs.bgmEnabled ? 'true' : 'false']);
+  }
+  if (typeof prefs.batterySaver === 'boolean') {
+    entries.push(['battery_saver', prefs.batterySaver ? 'true' : 'false']);
+  }
+
+  for (const [key, val] of entries) {
+    await driver.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [key, val]);
+  }
+
+  if (prefs.pinHash && prefs.pinSalt) {
+    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_hash', ?)", [
+      prefs.pinHash,
+    ]);
+    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_salt', ?)", [
+      prefs.pinSalt,
+    ]);
+    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_length', ?)", [
+      String(prefs.pinLength ?? 4),
+    ]);
+  } else if (prefs.pinHash === null) {
+    await driver.run(
+      "DELETE FROM app_settings WHERE key IN ('pin_salt', 'pin_hash', 'pin_length')"
+    );
+  }
+}
+
 export function createAppStore() {
   let services: ServiceContainer | null = null;
+  let registryStorage: CompanyRegistryStorage | null = null;
+  let inMemoryMode = false;
+  let inMemoryPool: Map<string, Uint8Array> | undefined = undefined;
+  let driverOverrideRef: ISqliteDriver | undefined = undefined;
   const currentMonth = getTodayIsoDate().slice(0, 7);
 
   return create<AppStoreState>((set, get) => {
@@ -308,10 +400,103 @@ export function createAppStore() {
       return services;
     };
 
+    const requireRegistry = (): CompanyRegistryStorage => {
+      if (!registryStorage) {
+        registryStorage = new CompanyRegistryStorage(inMemoryMode);
+      }
+      return registryStorage;
+    };
+
+    const mergeGlobalPrefs = (patch: GlobalAppPreferences) => {
+      const reg = requireRegistry();
+      const existing = reg.loadGlobalPrefs() ?? {};
+      reg.saveGlobalPrefs({ ...existing, ...patch });
+    };
+
+    const openCompanyConnection = async (
+      dbName: string,
+      options?: { initialCurrency?: CurrencyCode }
+    ): Promise<void> => {
+      const db = await createAppDatabase({
+        driverOverride: driverOverrideRef,
+        inMemory: inMemoryMode,
+        dbName,
+        inMemoryPool,
+      });
+
+      const settings = new SettingsService(db.driver);
+      if (options?.initialCurrency) {
+        await settings.setSetting('currency', options.initialCurrency);
+      }
+
+      const reg = requireRegistry();
+      const existingGlobal = reg.loadGlobalPrefs();
+      if (!existingGlobal) {
+        const snapshot = await readGlobalPrefsFromDb(db.driver);
+        reg.saveGlobalPrefs(snapshot);
+      } else {
+        await applyGlobalPrefsToDb(db.driver, existingGlobal);
+      }
+
+      const accounts = new AccountService(db.driver);
+      const categoryService = new CategoryService(db.driver);
+      const progression = new CompanyProgressionService(db.driver);
+      const bus = new SimulationBus();
+      const savingGoals = new SavingGoalService(db.driver, accounts, progression, bus);
+      const staffStats = new StaffStatsService(db.driver);
+      const ledger = new LedgerService(db.driver, progression, bus, staffStats);
+      const recurring = new RecurringService(db.driver, ledger);
+      const reports = new ReportService(db.driver);
+      const budgets = new BudgetService(db.driver);
+      const debts = new DebtService(db.driver, progression, bus);
+      const cfo = new CfoInsightService(db.driver, accounts);
+      const shop = new ShopService(db.driver, progression);
+      const quests = new QuestService(db.driver, progression);
+      const achievements = new AchievementService(db.driver, progression);
+      const backup = new BackupService(db.driver);
+      const pin = new PinSecurityService(db.driver);
+
+      const unsubBus = bus.subscribe((evt) => {
+        set((state) => ({
+          floatingJobs: [...state.floatingJobs.slice(-7), evt],
+        }));
+      });
+
+      services = {
+        db,
+        accounts,
+        categoryService,
+        savingGoals,
+        recurring,
+        ledger,
+        reports,
+        budgets,
+        debts,
+        cfo,
+        progression,
+        shop,
+        quests,
+        achievements,
+        staffStats,
+        backup,
+        pin,
+        settings,
+        bus,
+        unsubBus,
+      };
+
+      const initialSettings = await settings.getSettings();
+      setActiveLocale(initialSettings.language, initialSettings.currency);
+      await recurring.processAutoApplyDue(getTodayIsoDate());
+    };
+
     const loadAllData = async () => {
       const svc = requireServices();
       const { selectedMonthKey, historyAccountId, historySearchQuery } = get();
       const thisMonthKey = getTodayIsoDate().slice(0, 7);
+
+      const settings = await svc.settings.getSettings();
+      setActiveLocale(settings.language, settings.currency);
 
       const [
         accounts,
@@ -336,7 +521,6 @@ export function createAppStore() {
         quests,
         achievements,
         staffStats,
-        settings,
         pinEnabled,
         pinLength,
       ] = await Promise.all([
@@ -366,7 +550,6 @@ export function createAppStore() {
         svc.quests.listQuests(),
         svc.achievements.listAchievements(),
         svc.staffStats.listStaffStats(),
-        svc.settings.getSettings(),
         svc.pin.hasPin(),
         svc.pin.getPinLength(),
       ]);
@@ -462,6 +645,10 @@ export function createAppStore() {
       officeModifiers: DEFAULT_MODIFIERS,
       settings: DEFAULT_SETTINGS_STATE,
 
+      companies: [],
+      activeCompanyId: DEFAULT_COMPANY_ID,
+      isSwitchingCompany: false,
+
       pinEnabled: false,
       pinLength: 4,
       isLocked: false,
@@ -476,58 +663,22 @@ export function createAppStore() {
       initApp: async (options) => {
         if (services) return;
         try {
-          const db = await createAppDatabase(options);
-          const accounts = new AccountService(db.driver);
-          const categoryService = new CategoryService(db.driver);
-          const progression = new CompanyProgressionService(db.driver);
-          const bus = new SimulationBus();
-          const savingGoals = new SavingGoalService(db.driver, accounts, progression, bus);
-          const staffStats = new StaffStatsService(db.driver);
-          const ledger = new LedgerService(db.driver, progression, bus, staffStats);
-          const recurring = new RecurringService(db.driver, ledger);
-          const reports = new ReportService(db.driver);
-          const budgets = new BudgetService(db.driver);
-          const debts = new DebtService(db.driver, progression, bus);
-          const cfo = new CfoInsightService(db.driver, accounts);
-          const shop = new ShopService(db.driver, progression);
-          const quests = new QuestService(db.driver, progression);
-          const achievements = new AchievementService(db.driver, progression);
-          const backup = new BackupService(db.driver);
-          const pin = new PinSecurityService(db.driver);
-          const settings = new SettingsService(db.driver);
+          inMemoryMode = Boolean(options?.inMemory);
+          inMemoryPool = inMemoryMode ? new Map() : undefined;
+          driverOverrideRef = options?.driverOverride;
+          registryStorage = new CompanyRegistryStorage(inMemoryMode);
 
-          const unsubBus = bus.subscribe((evt) => {
-            set((state) => ({
-              floatingJobs: [...state.floatingJobs.slice(-7), evt],
-            }));
-          });
+          const regState = registryStorage.loadRegistry();
+          const activeCompany =
+            regState.companies.find((c) => c.id === regState.activeCompanyId) ??
+            regState.companies[0];
 
-          services = {
-            db,
-            accounts,
-            categoryService,
-            savingGoals,
-            recurring,
-            ledger,
-            reports,
-            budgets,
-            debts,
-            cfo,
-            progression,
-            shop,
-            quests,
-            achievements,
-            staffStats,
-            backup,
-            pin,
-            settings,
-            bus,
-            unsubBus,
-          };
-
-          await recurring.processAutoApplyDue(getTodayIsoDate());
+          await openCompanyConnection(activeCompany.dbName);
           await loadAllData();
           set({
+            companies: regState.companies,
+            activeCompanyId: activeCompany.id,
+            isSwitchingCompany: false,
             isReady: true,
             initError: null,
             isLocked: get().pinEnabled,
@@ -541,12 +692,21 @@ export function createAppStore() {
       },
 
       closeAppDb: async () => {
-        if (!services) return;
-        services.unsubBus();
-        await services.db.close();
-        services = null;
+        if (services) {
+          services.unsubBus();
+          await services.db.close();
+          services = null;
+        }
+        registryStorage = null;
+        inMemoryMode = false;
+        inMemoryPool = undefined;
+        driverOverrideRef = undefined;
+        setActiveLocale('vi', 'VND');
         set({
           isReady: false,
+          companies: [],
+          activeCompanyId: DEFAULT_COMPANY_ID,
+          isSwitchingCompany: false,
           activeTab: 'OFFICE',
           shopSubTab: 'QUESTS',
           reportsSubTab: 'ANALYTICS',
@@ -631,6 +791,9 @@ export function createAppStore() {
       setBooleanSetting: async (key, enabled) => {
         const svc = requireServices();
         await svc.settings.setSetting(key, enabled ? 'true' : 'false');
+        if (key === 'sfx_enabled') mergeGlobalPrefs({ sfxEnabled: enabled });
+        else if (key === 'bgm_enabled') mergeGlobalPrefs({ bgmEnabled: enabled });
+        else if (key === 'battery_saver') mergeGlobalPrefs({ batterySaver: enabled });
         set((state) => {
           const next = { ...state.settings };
           if (key === 'hide_balance') next.hideBalance = enabled;
@@ -661,6 +824,25 @@ export function createAppStore() {
         const next = order[(order.indexOf(cur) + 1) % order.length];
         await get().setLightingMode(next);
         return next;
+      },
+
+      setLanguage: async (lang) => {
+        const svc = requireServices();
+        const defaultCurrency = getDefaultCurrencyForLanguage(lang);
+        await svc.settings.setSetting('language', lang);
+        await svc.settings.setSetting('currency', defaultCurrency);
+        mergeGlobalPrefs({ language: lang });
+        setActiveLocale(lang, defaultCurrency);
+        soundManager.playTap();
+        await loadAllData();
+      },
+
+      setCurrency: async (currency) => {
+        const svc = requireServices();
+        await svc.settings.setSetting('currency', currency);
+        setActiveLocale(get().settings.language, currency);
+        soundManager.playTap();
+        await loadAllData();
       },
 
       setSimSpeed: (speed) => set({ simSpeed: speed }),
@@ -945,6 +1127,12 @@ export function createAppStore() {
       setupPin: async (pin) => {
         const svc = requireServices();
         await svc.pin.setupPin(pin);
+        const snap = await readGlobalPrefsFromDb(svc.db.driver);
+        mergeGlobalPrefs({
+          pinHash: snap.pinHash,
+          pinSalt: snap.pinSalt,
+          pinLength: snap.pinLength,
+        });
         await loadAllData();
         set({ isLocked: false });
       },
@@ -961,12 +1149,23 @@ export function createAppStore() {
       changePin: async (oldPin, newPin) => {
         const svc = requireServices();
         await svc.pin.changePin(oldPin, newPin);
+        const snap = await readGlobalPrefsFromDb(svc.db.driver);
+        mergeGlobalPrefs({
+          pinHash: snap.pinHash,
+          pinSalt: snap.pinSalt,
+          pinLength: snap.pinLength,
+        });
         await loadAllData();
       },
 
       disablePin: async (currentPin) => {
         const svc = requireServices();
         await svc.pin.disablePin(currentPin);
+        mergeGlobalPrefs({
+          pinHash: null,
+          pinSalt: null,
+          pinLength: null,
+        });
         await loadAllData();
         set({ isLocked: false });
       },
@@ -985,6 +1184,10 @@ export function createAppStore() {
       restoreBackupJson: async (jsonText) => {
         const svc = requireServices();
         const res = await svc.backup.restoreBackupJson(jsonText);
+        const globalPrefs = requireRegistry().loadGlobalPrefs();
+        if (globalPrefs) {
+          await applyGlobalPrefsToDb(svc.db.driver, globalPrefs);
+        }
         await loadAllData();
         return res;
       },
@@ -992,6 +1195,152 @@ export function createAppStore() {
       exportTransactionsCsv: async () => {
         const svc = requireServices();
         return svc.backup.exportTransactionsCsv();
+      },
+
+      switchCompany: async (companyId) => {
+        if (get().isSwitchingCompany || companyId === get().activeCompanyId) return;
+        const reg = requireRegistry();
+        const currentReg = reg.loadRegistry();
+        const target = currentReg.companies.find((c) => c.id === companyId);
+        if (!target) {
+          throw new Error('COMPANY_NOT_FOUND');
+        }
+
+        set({ isSwitchingCompany: true });
+        try {
+          if (services) {
+            services.unsubBus();
+            await services.db.close();
+            services = null;
+          }
+
+          const nextReg = { ...currentReg, activeCompanyId: companyId };
+          reg.saveRegistry(nextReg);
+
+          await openCompanyConnection(target.dbName);
+          set({
+            companies: nextReg.companies,
+            activeCompanyId: companyId,
+            floatingJobs: [],
+            historyAccountId: null,
+            historySearchQuery: '',
+            quickAddOpen: false,
+            editingTransaction: null,
+            quickAddPresetDate: null,
+            isLocked: false,
+          });
+          await loadAllData();
+          soundManager.playStamp();
+        } finally {
+          set({ isSwitchingCompany: false });
+        }
+      },
+
+      createCompany: async (input) => {
+        if (get().isSwitchingCompany) {
+          throw new Error('COMPANY_SWITCH_IN_PROGRESS');
+        }
+        const reg = requireRegistry();
+        const currentReg = reg.loadRegistry();
+        const { next, created } = reg.createCompanyRecord(currentReg, {
+          name: input.name,
+          color: input.color,
+        });
+
+        set({ isSwitchingCompany: true });
+        try {
+          if (services) {
+            services.unsubBus();
+            await services.db.close();
+            services = null;
+          }
+
+          reg.saveRegistry(next);
+          await openCompanyConnection(created.dbName, {
+            initialCurrency: input.currency ?? get().settings.currency,
+          });
+
+          set({
+            companies: next.companies,
+            activeCompanyId: created.id,
+            floatingJobs: [],
+            historyAccountId: null,
+            historySearchQuery: '',
+            quickAddOpen: false,
+            editingTransaction: null,
+            quickAddPresetDate: null,
+            isLocked: false,
+          });
+          await loadAllData();
+          soundManager.playLevelUp();
+          return created;
+        } finally {
+          set({ isSwitchingCompany: false });
+        }
+      },
+
+      updateCompany: async (companyId, input) => {
+        const reg = requireRegistry();
+        const currentReg = reg.loadRegistry();
+        const next = reg.updateCompanyRecord(currentReg, companyId, input);
+        reg.saveRegistry(next);
+        soundManager.playTap();
+        set({ companies: next.companies });
+      },
+
+      deleteCompany: async (companyId) => {
+        if (get().isSwitchingCompany) {
+          throw new Error('COMPANY_SWITCH_IN_PROGRESS');
+        }
+        const reg = requireRegistry();
+        const currentReg = reg.loadRegistry();
+        const { next, removed, nextActiveId } = reg.removeCompanyRecord(currentReg, companyId);
+        const deletingActive = currentReg.activeCompanyId === companyId;
+
+        if (!deletingActive) {
+          await deleteAppDatabase(removed.dbName, {
+            inMemory: inMemoryMode,
+            inMemoryPool,
+          });
+          reg.saveRegistry(next);
+          soundManager.playTap();
+          set({ companies: next.companies });
+          return;
+        }
+
+        set({ isSwitchingCompany: true });
+        try {
+          if (services) {
+            services.unsubBus();
+            await services.db.close();
+            services = null;
+          }
+
+          await deleteAppDatabase(removed.dbName, {
+            inMemory: inMemoryMode,
+            inMemoryPool,
+          });
+
+          reg.saveRegistry(next);
+          const nextActive = next.companies.find((c) => c.id === nextActiveId) ?? next.companies[0];
+          await openCompanyConnection(nextActive.dbName);
+
+          set({
+            companies: next.companies,
+            activeCompanyId: nextActive.id,
+            floatingJobs: [],
+            historyAccountId: null,
+            historySearchQuery: '',
+            quickAddOpen: false,
+            editingTransaction: null,
+            quickAddPresetDate: null,
+            isLocked: false,
+          });
+          await loadAllData();
+          soundManager.playTap();
+        } finally {
+          set({ isSwitchingCompany: false });
+        }
       },
     };
   });

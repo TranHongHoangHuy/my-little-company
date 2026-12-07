@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Archive, Pencil, Plus, RotateCcw, Tags, X } from 'lucide-react';
 import type { Category, CategoryType } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import {
   CategoryIcon,
@@ -13,6 +14,7 @@ export function CategoryManagerCard() {
   const createCategory = useAppStore((s) => s.createCategory);
   const updateCategory = useAppStore((s) => s.updateCategory);
   const toggleArchiveCategory = useAppStore((s) => s.toggleArchiveCategory);
+  const { t, localizeCategoryName } = useI18n();
 
   const [filterType, setFilterType] = useState<CategoryType>('EXPENSE');
   const [formOpen, setFormOpen] = useState(false);
@@ -35,7 +37,7 @@ export function CategoryManagerCard() {
 
   const openEdit = (cat: Category) => {
     setEditing(cat);
-    setName(cat.name);
+    setName(localizeCategoryName(cat.id, cat.name));
     setColor(cat.color);
     setIcon(cat.icon);
     setErrorMsg(null);
@@ -53,7 +55,7 @@ export function CategoryManagerCard() {
       setFormOpen(false);
       setEditing(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu danh mục');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -62,7 +64,7 @@ export function CategoryManagerCard() {
     try {
       await toggleArchiveCategory(cat.id, !cat.isArchived);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái danh mục');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -71,32 +73,32 @@ export function CategoryManagerCard() {
       <div className="mb-2.5 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Tags className="h-4 w-4 text-amber-500" />
-          <h3 className="text-sm font-bold text-slate-900">Danh mục Thu / Chi</h3>
+          <h3 className="text-sm font-bold text-slate-900">{t('settings.categoriesTitle')}</h3>
         </div>
         <button
           type="button"
           onClick={formOpen ? () => setFormOpen(false) : openCreate}
-          className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white active:scale-95"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white active:scale-95"
         >
           {formOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-          <span>{formOpen ? 'Đóng' : 'Thêm danh mục'}</span>
+          <span>{formOpen ? t('app.close') : t('category.addBtn')}</span>
         </button>
       </div>
 
       <div className="mb-2.5 flex gap-1.5 rounded-2xl bg-slate-100 p-1">
-        {(['EXPENSE', 'INCOME'] as const).map((t) => (
+        {(['EXPENSE', 'INCOME'] as const).map((tp) => (
           <button
-            key={t}
+            key={tp}
             type="button"
             onClick={() => {
-              setFilterType(t);
+              setFilterType(tp);
               setErrorMsg(null);
             }}
             className={`flex-1 rounded-xl py-1 text-xs font-bold transition ${
-              filterType === t ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              filterType === tp ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
             }`}
           >
-            {t === 'EXPENSE' ? 'Chi tiêu' : 'Thu nhập'}
+            {tp === 'EXPENSE' ? t('quickAdd.expense') : t('quickAdd.income')}
           </button>
         ))}
       </div>
@@ -107,14 +109,14 @@ export function CategoryManagerCard() {
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Tên danh mục mới (VD: Thú cưng, Cà phê)"
+            placeholder={t('quickAdd.newCategoryPlaceholder')}
             maxLength={40}
             className="w-full rounded-xl bg-white px-3 py-2 text-xs text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
           />
 
           <div>
             <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Màu sắc
+              {t('category.colorLabel')}
             </p>
             <div className="flex flex-wrap gap-1.5">
               {CUSTOM_COLOR_OPTIONS.map((c) => (
@@ -122,7 +124,7 @@ export function CategoryManagerCard() {
                   key={c}
                   type="button"
                   onClick={() => setColor(c)}
-                  aria-label={`Chọn màu ${c}`}
+                  aria-label={`Color ${c}`}
                   className={`h-6 w-6 rounded-full transition ${
                     color === c ? 'ring-2 ring-slate-900 ring-offset-2' : ''
                   }`}
@@ -134,7 +136,7 @@ export function CategoryManagerCard() {
 
           <div>
             <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Biểu tượng
+              {t('category.iconLabel')}
             </p>
             <div className="flex flex-wrap gap-1.5">
               {CUSTOM_ICON_OPTIONS.map((ic) => (
@@ -142,7 +144,7 @@ export function CategoryManagerCard() {
                   key={ic}
                   type="button"
                   onClick={() => setIcon(ic)}
-                  aria-label={`Chọn icon ${ic}`}
+                  aria-label={`Icon ${ic}`}
                   className={`flex h-7 w-7 items-center justify-center rounded-xl ring-1 transition ${
                     icon === ic
                       ? 'bg-slate-900 text-white ring-slate-900'
@@ -160,7 +162,7 @@ export function CategoryManagerCard() {
             onClick={() => void handleSave()}
             className="w-full rounded-xl bg-transfer py-2 text-xs font-bold text-white"
           >
-            {editing ? 'Lưu danh mục' : 'Tạo danh mục mới'}
+            {editing ? t('category.saveBtn') : t('category.createBtn')}
           </button>
         </div>
       )}
@@ -188,10 +190,12 @@ export function CategoryManagerCard() {
               >
                 <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
               </span>
-              <span className="text-xs font-bold text-slate-800">{cat.name}</span>
+              <span className="text-xs font-bold text-slate-800">
+                {localizeCategoryName(cat.id, cat.name)}
+              </span>
               {!cat.isDefault && (
                 <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
-                  Tự tạo
+                  {t('category.customBadge')}
                 </span>
               )}
             </div>
@@ -200,7 +204,7 @@ export function CategoryManagerCard() {
               <button
                 type="button"
                 onClick={() => openEdit(cat)}
-                aria-label="Sửa danh mục"
+                aria-label={t('app.edit')}
                 className="rounded-xl bg-white p-1.5 text-slate-500 ring-1 ring-slate-200 active:scale-95"
               >
                 <Pencil className="h-3.5 w-3.5" />
@@ -208,7 +212,11 @@ export function CategoryManagerCard() {
               <button
                 type="button"
                 onClick={() => void handleArchiveToggle(cat)}
-                aria-label={cat.isArchived ? 'Khôi phục danh mục' : 'Ẩn danh mục'}
+                aria-label={
+                  cat.isArchived
+                    ? t('settings.restoreWalletAria')
+                    : t('settings.archiveWalletAria')
+                }
                 className="rounded-xl bg-white p-1.5 text-slate-500 ring-1 ring-slate-200 active:scale-95"
               >
                 {cat.isArchived ? (

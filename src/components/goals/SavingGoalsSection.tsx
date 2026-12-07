@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Pencil, PiggyBank, Plus, Trash2, Trophy, X } from 'lucide-react';
-import { formatNumberInputDots, formatVnd } from '../../domain/formatters';
 import { GOAL_COMPLETE_COINS, GOAL_COMPLETE_XP } from '../../domain/savingGoalService';
 import type { SavingGoalView } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import {
   CategoryIcon,
@@ -26,6 +26,8 @@ export function SavingGoalsSection() {
   const withdrawFromSavingGoal = useAppStore((s) => s.withdrawFromSavingGoal);
   const removeSavingGoal = useAppStore((s) => s.removeSavingGoal);
 
+  const { t, currencySpec, formatMoney, localizeAccountName } = useI18n();
+
   const [formMode, setFormMode] = useState<GoalFormMode>(null);
   const [goalName, setGoalName] = useState('');
   const [targetText, setTargetText] = useState('5000000');
@@ -44,7 +46,9 @@ export function SavingGoalsSection() {
   const openCreateModal = () => {
     setErrorMsg(null);
     setGoalName('');
-    setTargetText('5000000');
+    setTargetText(
+      String(currencySpec.code === 'VND' ? 5_000_000 : currencySpec.tierLargeThreshold * 10)
+    );
     setGoalAccountId(
       accounts.find((a) => a.type === 'BANK')?.id ?? accounts[0]?.id ?? 'acc_bank'
     );
@@ -72,8 +76,8 @@ export function SavingGoalsSection() {
   const handleSaveForm = async () => {
     setErrorMsg(null);
     const parsedTarget = Number(targetText.replace(/\D/g, ''));
-    if (!Number.isSafeInteger(parsedTarget) || parsedTarget < 10_000) {
-      setErrorMsg('Số tiền mục tiêu tối thiểu là 10.000 đ');
+    if (!Number.isSafeInteger(parsedTarget) || parsedTarget <= 0) {
+      setErrorMsg(t('quickAdd.errAmount'));
       return;
     }
     try {
@@ -96,7 +100,7 @@ export function SavingGoalsSection() {
       }
       setFormMode(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu hũ tiết kiệm');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -105,7 +109,7 @@ export function SavingGoalsSection() {
     setErrorMsg(null);
     const amt = Number(moveAmountText.replace(/\D/g, ''));
     if (!Number.isSafeInteger(amt) || amt <= 0) {
-      setErrorMsg('Vui lòng nhập số tiền lớn hơn 0 đ');
+      setErrorMsg(t('quickAdd.errAmount'));
       return;
     }
     try {
@@ -113,7 +117,11 @@ export function SavingGoalsSection() {
         const res = await allocateToSavingGoal(moveMode.goal.id, amt);
         if (res.justCompleted) {
           setCelebrationMsg(
-            `🎉 Đạt 100% "${res.goal.name}"! Thưởng +${GOAL_COMPLETE_XP} XP & +${GOAL_COMPLETE_COINS} Xu Công Ty!`
+            t('goals.completedToast', {
+              name: res.goal.name,
+              xp: GOAL_COMPLETE_XP,
+              coins: GOAL_COMPLETE_COINS,
+            })
           );
         }
       } else {
@@ -121,7 +129,7 @@ export function SavingGoalsSection() {
       }
       setMoveMode(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể cập nhật số dư hũ');
+      setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -149,12 +157,12 @@ export function SavingGoalsSection() {
         <div>
           <div className="flex items-center gap-1.5">
             <PiggyBank className="h-4 w-4 text-amber-500" />
-            <h3 className="text-sm font-bold text-slate-900">Hũ Mục Tiêu Tiết Kiệm</h3>
+            <h3 className="text-sm font-bold text-slate-900">{t('goals.sectionTitle')}</h3>
           </div>
           <p className="text-[11px] font-medium text-slate-500">
-            Đang giữ:{' '}
+            {t('goals.totalSavedLabel')}{' '}
             <span className="font-bold text-amber-600">
-              {hideBalance ? '****** đ' : formatVnd(totalSaved)}
+              {formatMoney(totalSaved, { hidden: hideBalance })}
             </span>
           </p>
         </div>
@@ -162,17 +170,17 @@ export function SavingGoalsSection() {
         <button
           type="button"
           onClick={openCreateModal}
-          className="inline-flex items-center gap-1 rounded-full border-b-2 border-amber-600 bg-gradient-to-r from-amber-400 to-orange-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm active:translate-y-0.5 active:scale-95"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border-b-2 border-amber-600 bg-gradient-to-r from-amber-400 to-orange-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm active:translate-y-0.5 active:scale-95"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>Tạo Hũ</span>
+          <span>{t('goals.addBtn')}</span>
         </button>
       </div>
 
       {celebrationMsg && (
         <div className="mb-2.5 flex items-center justify-between gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-xs font-bold text-income ring-1 ring-emerald-200">
           <span>{celebrationMsg}</span>
-          <button type="button" onClick={() => setCelebrationMsg(null)} aria-label="Đóng thông báo">
+          <button type="button" onClick={() => setCelebrationMsg(null)} aria-label={t('app.close')}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -180,12 +188,8 @@ export function SavingGoalsSection() {
 
       {savingGoals.length === 0 ? (
         <div className="rounded-2xl bg-slate-50 px-3 py-3 text-center ring-1 ring-slate-200/70">
-          <p className="text-xs font-semibold text-slate-600">
-            Chưa có Hũ tiết kiệm nào
-          </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            Tạo hũ cho Laptop, Du lịch hoặc Quỹ dự phòng — không làm lệch thu chi tháng.
-          </p>
+          <p className="text-xs font-semibold text-slate-600">{t('goals.emptyGoals')}</p>
+          <p className="mt-0.5 text-[11px] text-slate-400">{t('goals.emptyHint')}</p>
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -208,12 +212,15 @@ export function SavingGoalsSection() {
                       {goal.completed && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                           <Trophy className="h-3 w-3 text-amber-600" />
-                          <span>Đạt 100%!</span>
+                          <span>{t('goals.completedBadge')}</span>
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Ví: <span className="font-semibold text-slate-700">{goal.accountName}</span>
+                      {t('debts.walletLabel')}:{' '}
+                      <span className="font-semibold text-slate-700">
+                        {localizeAccountName(goal.accountId, goal.accountName)}
+                      </span>
                       {' • '}
                       <span className="font-bold text-slate-800">{goal.progressPct}%</span>
                     </p>
@@ -224,7 +231,7 @@ export function SavingGoalsSection() {
                   <button
                     type="button"
                     onClick={() => openEditModal(goal)}
-                    aria-label="Sửa hũ tiết kiệm"
+                    aria-label={t('app.edit')}
                     className="rounded-xl bg-white p-1.5 text-slate-500 ring-1 ring-slate-200 active:scale-95"
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -232,14 +239,14 @@ export function SavingGoalsSection() {
                   <button
                     type="button"
                     onClick={() => void handleDelete(goal.id)}
-                    aria-label="Xóa hũ tiết kiệm"
+                    aria-label={t('app.delete')}
                     className={`rounded-xl px-2 py-1.5 text-[10px] font-bold ring-1 active:scale-95 ${
                       confirmDeleteId === goal.id
                         ? 'bg-expense text-white ring-expense'
                         : 'bg-white text-rose-500 ring-slate-200'
                     }`}
                   >
-                    {confirmDeleteId === goal.id ? 'Xác nhận' : <Trash2 className="h-3.5 w-3.5" />}
+                    {confirmDeleteId === goal.id ? t('app.confirm') : <Trash2 className="h-3.5 w-3.5" />}
                   </button>
                 </div>
               </div>
@@ -255,11 +262,10 @@ export function SavingGoalsSection() {
                   />
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                  <span>{formatMoney(goal.currentAmount, { hidden: hideBalance })}</span>
                   <span>
-                    {hideBalance ? '****** đ' : formatVnd(goal.currentAmount)}
-                  </span>
-                  <span>
-                    Mục tiêu: {hideBalance ? '****** đ' : formatVnd(goal.targetAmount)}
+                    {t('goals.targetLabel')}:{' '}
+                    {formatMoney(goal.targetAmount, { hidden: hideBalance })}
                   </span>
                 </div>
               </div>
@@ -271,7 +277,7 @@ export function SavingGoalsSection() {
                   className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border-b-2 border-emerald-700 bg-emerald-600 py-1.5 text-[11px] font-bold text-white active:translate-y-0.5 active:scale-95"
                 >
                   <ArrowUpRight className="h-3.5 w-3.5" />
-                  <span>Nạp hũ</span>
+                  <span>{t('goals.allocateBtn')}</span>
                 </button>
                 {goal.currentAmount > 0 && (
                   <button
@@ -280,7 +286,7 @@ export function SavingGoalsSection() {
                     className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-white py-1.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 active:scale-95"
                   >
                     <ArrowDownLeft className="h-3.5 w-3.5" />
-                    <span>Rút ra</span>
+                    <span>{t('goals.withdrawBtn')}</span>
                   </button>
                 )}
               </div>
@@ -294,35 +300,43 @@ export function SavingGoalsSection() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setFormMode(null)}
             className="absolute inset-0 bg-slate-900/45"
           />
           <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
-                {formMode.kind === 'EDIT' ? 'Chỉnh sửa Hũ mục tiêu' : 'Tạo Hũ Tiết Kiệm mới'}
+                {formMode.kind === 'EDIT' ? t('goals.editGoalTitle') : t('goals.createSubmit')}
               </h4>
-              <button type="button" onClick={() => setFormMode(null)} className="rounded-full p-1 text-slate-400">
+              <button
+                type="button"
+                onClick={() => setFormMode(null)}
+                className="rounded-full p-1 text-slate-400"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="mt-3 space-y-2.5">
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Tên mục tiêu</label>
+                <label className="text-[11px] font-semibold text-slate-500">
+                  {t('goals.goalNameLabel')}
+                </label>
                 <input
                   type="text"
                   value={goalName}
                   onChange={(e) => setGoalName(e.target.value)}
-                  placeholder="VD: Mua Laptop, Du lịch, Quỹ dự phòng"
+                  placeholder={t('goals.namePlaceholder')}
                   maxLength={50}
                   className="mt-1 w-full rounded-2xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 ring-1 ring-slate-200"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Số tiền mục tiêu (VNĐ)</label>
+                <label className="text-[11px] font-semibold text-slate-500">
+                  {t('goals.targetPlaceholder')} ({currencySpec.symbol})
+                </label>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -331,12 +345,14 @@ export function SavingGoalsSection() {
                   className="mt-1 w-full rounded-2xl bg-slate-50 px-3 py-2 text-sm font-bold text-slate-900 ring-1 ring-slate-200"
                 />
                 <p className="mt-0.5 text-[11px] font-semibold text-amber-600">
-                  {targetText ? `${formatNumberInputDots(Number(targetText))} đ` : '0 đ'}
+                  {formatMoney(targetText ? Number(targetText) : 0)}
                 </p>
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Ví liên kết giữ tiền</label>
+                <label className="text-[11px] font-semibold text-slate-500">
+                  {t('goals.goalAccountLabel')}
+                </label>
                 <select
                   value={goalAccountId}
                   onChange={(e) => setGoalAccountId(e.target.value)}
@@ -344,7 +360,8 @@ export function SavingGoalsSection() {
                 >
                   {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.name} (Khả dụng: {hideBalance ? '******' : formatVnd(acc.availableBalance ?? acc.balance)})
+                      {localizeAccountName(acc.id, acc.name)} ({t('goals.availableLabel')}:{' '}
+                      {formatMoney(acc.availableBalance ?? acc.balance, { hidden: hideBalance })})
                     </option>
                   ))}
                 </select>
@@ -356,7 +373,7 @@ export function SavingGoalsSection() {
                     key={c}
                     type="button"
                     onClick={() => setGoalColor(c)}
-                    aria-label={`Chọn màu ${c}`}
+                    aria-label={`Color ${c}`}
                     className={`h-6 w-6 rounded-full ${
                       goalColor === c ? 'ring-2 ring-slate-900 ring-offset-2' : ''
                     }`}
@@ -371,7 +388,7 @@ export function SavingGoalsSection() {
                     key={ic}
                     type="button"
                     onClick={() => setGoalIcon(ic)}
-                    aria-label={`Chọn biểu tượng ${ic}`}
+                    aria-label={`Icon ${ic}`}
                     className={`flex h-7 w-7 items-center justify-center rounded-xl ring-1 ${
                       goalIcon === ic
                         ? 'bg-slate-900 text-white ring-slate-900'
@@ -390,7 +407,7 @@ export function SavingGoalsSection() {
                 onClick={() => void handleSaveForm()}
                 className="w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
               >
-                {formMode.kind === 'EDIT' ? 'Lưu thay đổi' : 'Tạo Hũ Tiết Kiệm'}
+                {formMode.kind === 'EDIT' ? t('app.saveChanges') : t('goals.createSubmit')}
               </button>
             </div>
           </div>
@@ -402,7 +419,7 @@ export function SavingGoalsSection() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setMoveMode(null)}
             className="absolute inset-0 bg-slate-900/45"
           />
@@ -410,20 +427,24 @@ export function SavingGoalsSection() {
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
                 {moveMode.kind === 'ALLOCATE'
-                  ? `Nạp vào hũ: ${moveMode.goal.name}`
-                  : `Rút từ hũ: ${moveMode.goal.name}`}
+                  ? t('goals.allocateTitle', { name: moveMode.goal.name })
+                  : t('goals.withdrawTitle', { name: moveMode.goal.name })}
               </h4>
-              <button type="button" onClick={() => setMoveMode(null)} className="rounded-full p-1 text-slate-400">
+              <button
+                type="button"
+                onClick={() => setMoveMode(null)}
+                className="rounded-full p-1 text-slate-400"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <p className="mt-1.5 text-[11px] font-medium text-slate-500">
               {moveMode.kind === 'ALLOCATE'
-                ? `Số dư khả dụng của ví ${moveMode.goal.accountName}: `
-                : 'Số dư hiện có trong hũ: '}
+                ? `${t('goals.availableLabel')} (${localizeAccountName(moveMode.goal.accountId, moveMode.goal.accountName)}): `
+                : `${t('goals.jarBalance')} `}
               <span className="font-bold text-slate-900">
-                {hideBalance ? '****** đ' : formatVnd(maxMoveAvailable)}
+                {formatMoney(maxMoveAvailable, { hidden: hideBalance })}
               </span>
             </p>
 
@@ -433,26 +454,22 @@ export function SavingGoalsSection() {
                 inputMode="numeric"
                 value={moveAmountText}
                 onChange={(e) => setMoveAmountText(e.target.value.replace(/\D/g, ''))}
-                placeholder="Nhập số tiền (VNĐ)"
+                placeholder={t('goals.amountPlaceholder')}
                 className="w-full rounded-2xl bg-slate-50 px-3 py-2.5 text-base font-bold text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
               />
               <p className="mt-1 text-xs font-semibold text-income">
-                {moveAmountText ? `${formatNumberInputDots(Number(moveAmountText))} đ` : '0 đ'}
+                {formatMoney(moveAmountText ? Number(moveAmountText) : 0)}
               </p>
             </div>
 
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {[
-                { label: '+100k', val: 100_000 },
-                { label: '+500k', val: 500_000 },
-                { label: '+1tr', val: 1_000_000 },
-              ].map((chip) => (
+              {currencySpec.quickChips.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
                   onClick={() => {
                     const cur = Number(moveAmountText.replace(/\D/g, '') || '0');
-                    setMoveAmountText(String(cur + chip.val));
+                    setMoveAmountText(String(cur + chip.amount));
                   }}
                   className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 active:scale-95"
                 >
@@ -472,7 +489,7 @@ export function SavingGoalsSection() {
                   }}
                   className="rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200 active:scale-95"
                 >
-                  {moveMode.kind === 'ALLOCATE' ? 'Đầy hũ / Tối đa' : 'Rút hết'}
+                  {moveMode.kind === 'ALLOCATE' ? t('goals.fillMax') : t('goals.withdrawAll')}
                 </button>
               )}
             </div>
@@ -484,7 +501,9 @@ export function SavingGoalsSection() {
               onClick={() => void handleConfirmMove()}
               className="mt-3 w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
             >
-              {moveMode.kind === 'ALLOCATE' ? 'Xác nhận Nạp hũ' : 'Xác nhận Rút về ví'}
+              {moveMode.kind === 'ALLOCATE'
+                ? t('goals.confirmAllocate')
+                : t('goals.confirmWithdraw')}
             </button>
           </div>
         </div>

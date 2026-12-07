@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { ArrowLeft, Award, BarChart3, ChevronLeft, ChevronRight, SlidersHorizontal, Users, X } from 'lucide-react';
 import {
-  formatNumberInputDots,
-  formatVnd,
   getNextMonthKey,
   getPreviousMonthKey,
 } from '../../domain/formatters';
 import type { Category } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { DebtsSection } from '../debts/DebtsSection';
@@ -34,6 +33,14 @@ export function ReportsScreen() {
   const removeBudget = useAppStore((s) => s.removeBudget);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
+  const {
+    t,
+    currencySpec,
+    formatMoney,
+    localizeCategoryName,
+    localizeLevelTitle,
+  } = useI18n();
+
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [limitText, setLimitText] = useState('');
   const [ceoModalOpen, setCeoModalOpen] = useState(false);
@@ -46,7 +53,9 @@ export function ReportsScreen() {
   const openBudgetModal = (cat: Category) => {
     const existing = budgetMap.get(cat.id);
     setEditingCat(cat);
-    setLimitText(existing ? String(existing.limitAmount) : '3000000');
+    const defaultBudget =
+      currencySpec.code === 'VND' ? 3_000_000 : currencySpec.tierLargeThreshold * 5;
+    setLimitText(existing ? String(existing.limitAmount) : String(defaultBudget));
   };
 
   const handleSaveBudget = async () => {
@@ -80,24 +89,24 @@ export function ReportsScreen() {
           className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 active:scale-95"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Văn phòng</span>
+          <span>{t('app.backToOffice')}</span>
         </button>
 
         <div className="flex items-center gap-1 rounded-full bg-white px-2 py-1 ring-1 ring-slate-200">
           <button
             type="button"
-            aria-label="Tháng trước"
+            aria-label={t('history.prevMonthAria')}
             onClick={() => void setSelectedMonth(getPreviousMonthKey(selectedMonthKey))}
             className="rounded-full p-1 text-slate-600 active:bg-slate-100"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <span className="min-w-[88px] text-center text-xs font-bold text-slate-800">
-            Tháng {Number(month)}/{year}
+            {t('history.monthHeading', { month: Number(month), year })}
           </span>
           <button
             type="button"
-            aria-label="Tháng sau"
+            aria-label={t('history.nextMonthAria')}
             onClick={() => void setSelectedMonth(getNextMonthKey(selectedMonthKey))}
             className="rounded-full p-1 text-slate-600 active:bg-slate-100"
           >
@@ -106,7 +115,7 @@ export function ReportsScreen() {
         </div>
       </div>
 
-      {/* Sub-Tabs: Phân tích & CFO | Sổ Công Nợ */}
+      {/* Sub-Tabs */}
       <div className="mb-2.5 flex gap-1.5 rounded-2xl bg-white p-1 ring-1 ring-slate-200">
         <button
           type="button"
@@ -116,7 +125,7 @@ export function ReportsScreen() {
           }`}
         >
           <BarChart3 className="h-3.5 w-3.5" />
-          <span>Phân tích &amp; CFO</span>
+          <span>{t('reports.tabAnalytics')}</span>
         </button>
         <button
           type="button"
@@ -126,7 +135,7 @@ export function ReportsScreen() {
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          <span>Sổ Công Nợ</span>
+          <span>{t('reports.tabDebts')}</span>
           {openDebtsCount > 0 && (
             <span className="rounded-full bg-transfer px-1.5 py-0.5 text-[10px] leading-none text-white">
               {openDebtsCount}
@@ -143,25 +152,31 @@ export function ReportsScreen() {
             {/* 3 Core Summary Cards */}
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-                <p className="text-[10px] font-semibold text-slate-400">Tổng Thu</p>
+                <p className="text-[10px] font-semibold text-slate-400">
+                  {t('reports.totalIncome')}
+                </p>
                 <p className="mt-1 truncate text-xs font-bold text-income">
-                  {hideBalance ? '******' : formatVnd(totalIncome)}
+                  {formatMoney(totalIncome, { hidden: hideBalance })}
                 </p>
               </div>
               <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-                <p className="text-[10px] font-semibold text-slate-400">Tổng Chi</p>
+                <p className="text-[10px] font-semibold text-slate-400">
+                  {t('reports.totalExpense')}
+                </p>
                 <p className="mt-1 truncate text-xs font-bold text-expense">
-                  {hideBalance ? '******' : formatVnd(totalExpense)}
+                  {formatMoney(totalExpense, { hidden: hideBalance })}
                 </p>
               </div>
               <div className="rounded-2xl bg-white p-2.5 ring-1 ring-slate-200/80">
-                <p className="text-[10px] font-semibold text-slate-400">Tiết kiệm ròng</p>
+                <p className="text-[10px] font-semibold text-slate-400">
+                  {t('reports.netSavings')}
+                </p>
                 <p
                   className={`mt-1 truncate text-xs font-bold ${
                     netSavings >= 0 ? 'text-transfer' : 'text-expense'
                   }`}
                 >
-                  {hideBalance ? '******' : formatVnd(netSavings)}
+                  {formatMoney(netSavings, { hidden: hideBalance })}
                 </p>
               </div>
             </div>
@@ -169,168 +184,182 @@ export function ReportsScreen() {
             {/* CFO Advisory & Safe-to-Spend Card */}
             {cfoInsight && <CfoInsightsCard insight={cfoInsight} hideBalance={hideBalance} />}
 
-        {/* CEO Summary Card Banner */}
-        {ceoReportCard && (
-          <div className="flex items-center justify-between gap-2.5 rounded-3xl bg-gradient-to-r from-amber-50 via-white to-blue-50 p-3 shadow-sm ring-1 ring-amber-200/80">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-sm">
-                <span className="text-[8px] font-bold leading-none">HẠNG</span>
-                <span className="text-lg font-extrabold leading-tight">{ceoReportCard.grade}</span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1 text-xs font-bold text-slate-900">
-                  <Award className="h-3.5 w-3.5 text-amber-500" />
-                  <span>Tổng kết CEO ({ceoReportCard.score}/100)</span>
-                </div>
-                <p className="truncate text-[11px] font-medium text-slate-600">
-                  {ceoReportCard.headline}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCeoModalOpen(true)}
-              className="shrink-0 rounded-2xl bg-slate-900 px-3 py-2 text-[11px] font-bold text-white shadow-sm active:scale-95"
-            >
-              Mở Thiệp CEO
-            </button>
-          </div>
-        )}
-
-        {/* 6-Month Cashflow Trend Chart */}
-        <SixMonthTrendChart
-          points={sixMonthTrend}
-          selectedMonthKey={selectedMonthKey}
-          hideBalance={hideBalance}
-          onSelectMonth={(mk) => void setSelectedMonth(mk)}
-        />
-
-        {/* Saving Goals Management */}
-        <SavingGoalsSection />
-
-        {/* Donut Chart + Month Comparison */}
-        <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">Phân bổ chi tiêu</h3>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-              {changePct === null || changePct === undefined
-                ? 'Tháng đầu ghi nhận'
-                : changePct === 0
-                  ? 'Bằng tháng trước'
-                  : `${changePct > 0 ? '+' : ''}${changePct}% vs tháng trước`}
-            </span>
-          </div>
-
-          <div className="mt-3 flex items-center gap-4">
-            <DonutChart
-              items={report?.categoryBreakdown ?? []}
-              totalExpense={totalExpense}
-              hideBalance={hideBalance}
-            />
-            <div className="flex-1 space-y-1.5">
-              {(report?.categoryBreakdown ?? []).length === 0 ? (
-                <p className="text-xs text-slate-400">Chưa có chi tiêu trong tháng này</p>
-              ) : (
-                report!.categoryBreakdown.slice(0, 5).map((item) => (
-                  <div key={item.categoryId} className="flex items-center justify-between text-xs">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: item.categoryColor }}
-                      />
-                      <span className="truncate font-medium text-slate-700">
-                        {item.categoryName}
+            {/* CEO Summary Card Banner */}
+            {ceoReportCard && (
+              <div className="flex items-center justify-between gap-2.5 rounded-3xl bg-gradient-to-r from-amber-50 via-white to-blue-50 p-3 shadow-sm ring-1 ring-amber-200/80">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl border-b-2 border-amber-600 bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-sm">
+                    <span className="text-[8px] font-bold leading-none">
+                      {t('reports.gradeBadge')}
+                    </span>
+                    <span className="text-lg font-extrabold leading-tight">
+                      {ceoReportCard.grade}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1 text-xs font-bold text-slate-900">
+                      <Award className="h-3.5 w-3.5 text-amber-500" />
+                      <span className="truncate">
+                        {t('ceo.title')} ({ceoReportCard.score}/100)
                       </span>
                     </div>
-                    <span className="shrink-0 font-bold text-slate-900">{item.percentage}%</span>
+                    <p className="truncate text-[11px] font-medium text-slate-600">
+                      {ceoReportCard.headline}
+                    </p>
                   </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCeoModalOpen(true)}
+                  className="shrink-0 rounded-2xl bg-slate-900 px-3 py-2 text-[11px] font-bold text-white shadow-sm active:scale-95"
+                >
+                  {t('ceo.openBtn')}
+                </button>
+              </div>
+            )}
 
-        {/* Category Breakdown & Monthly Budgets */}
-        <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
-          <div className="mb-2.5 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">Chi tiết &amp; Ngân sách tháng</h3>
-            <span className="text-[11px] text-slate-400">Chạm để đặt hạn mức</span>
-          </div>
+            {/* 6-Month Cashflow Trend Chart */}
+            <SixMonthTrendChart
+              points={sixMonthTrend}
+              selectedMonthKey={selectedMonthKey}
+              hideBalance={hideBalance}
+              onSelectMonth={(mk) => void setSelectedMonth(mk)}
+            />
 
-          <div className="space-y-2.5">
-            {expenseCategories
-              .slice()
-              .sort((a, b) => {
-                const amtA = breakdownMap.get(a.id)?.amount ?? 0;
-                const amtB = breakdownMap.get(b.id)?.amount ?? 0;
-                return amtB - amtA || a.sortOrder - b.sortOrder;
-              })
-              .map((cat) => {
-                const spent = breakdownMap.get(cat.id)?.amount ?? 0;
-                const budget = budgetMap.get(cat.id);
-                const pct = budget
-                  ? Math.min(100, Math.round((spent / budget.limitAmount) * 100))
-                  : 0;
-                const barColor =
-                  budget?.status === 'EXCEEDED'
-                    ? 'bg-expense'
-                    : budget?.status === 'WARNING'
-                      ? 'bg-amber-500'
-                      : 'bg-income';
+            {/* Saving Goals Management */}
+            <SavingGoalsSection />
 
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => openBudgetModal(cat)}
-                    className="w-full rounded-2xl bg-slate-50 p-2.5 text-left ring-1 ring-slate-200/70 transition active:scale-[0.99]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="flex h-7 w-7 items-center justify-center rounded-xl text-white"
-                          style={{ backgroundColor: cat.color }}
-                        >
-                          <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
-                        </span>
-                        <span className="text-xs font-bold text-slate-800">{cat.name}</span>
-                      </div>
+            {/* Donut Chart + Month Comparison */}
+            <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t('reports.expenseBreakdownTitle')}
+                </h3>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                  {changePct === null || changePct === undefined
+                    ? t('reports.firstMonth')
+                    : changePct === 0
+                      ? t('reports.samePrevMonth')
+                      : `${changePct > 0 ? '+' : ''}${changePct}% ${t('reports.vsPrevMonth')}`}
+                </span>
+              </div>
 
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                        <span>{hideBalance ? '******' : formatVnd(spent)}</span>
-                        <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
-                      </div>
-                    </div>
-
-                    {budget ? (
-                      <div className="mt-2">
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className={`h-full rounded-full transition-all ${barColor}`}
-                            style={{ width: `${pct}%` }}
+              <div className="mt-3 flex items-center gap-4">
+                <DonutChart
+                  items={report?.categoryBreakdown ?? []}
+                  totalExpense={totalExpense}
+                  hideBalance={hideBalance}
+                />
+                <div className="flex-1 space-y-1.5">
+                  {(report?.categoryBreakdown ?? []).length === 0 ? (
+                    <p className="text-xs text-slate-400">{t('reports.noExpenseYet')}</p>
+                  ) : (
+                    report!.categoryBreakdown.slice(0, 5).map((item) => (
+                      <div key={item.categoryId} className="flex items-center justify-between text-xs">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: item.categoryColor }}
                           />
-                        </div>
-                        <div className="mt-1 flex justify-between text-[10px] font-medium text-slate-500">
-                          <span>
-                            {budget.status === 'EXCEEDED'
-                              ? 'Vượt hạn mức!'
-                              : budget.status === 'WARNING'
-                                ? 'Gần chạm hạn mức'
-                                : 'Trong hạn mức'}
-                          </span>
-                          <span>
-                            {hideBalance ? '******' : formatVnd(budget.limitAmount)}
+                          <span className="truncate font-medium text-slate-700">
+                            {localizeCategoryName(item.categoryId, item.categoryName)}
                           </span>
                         </div>
+                        <span className="shrink-0 font-bold text-slate-900">
+                          {item.percentage}%
+                        </span>
                       </div>
-                    ) : (
-                      <p className="mt-1 text-[10px] text-slate-400">Chưa đặt ngân sách</p>
-                    )}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Category Breakdown & Monthly Budgets */}
+            <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">{t('reports.budgetsTitle')}</h3>
+                <span className="text-[11px] text-slate-400">{t('reports.tapSetBudget')}</span>
+              </div>
+
+              <div className="space-y-2.5">
+                {expenseCategories
+                  .slice()
+                  .sort((a, b) => {
+                    const amtA = breakdownMap.get(a.id)?.amount ?? 0;
+                    const amtB = breakdownMap.get(b.id)?.amount ?? 0;
+                    return amtB - amtA || a.sortOrder - b.sortOrder;
+                  })
+                  .map((cat) => {
+                    const spent = breakdownMap.get(cat.id)?.amount ?? 0;
+                    const budget = budgetMap.get(cat.id);
+                    const pct = budget
+                      ? Math.min(100, Math.round((spent / budget.limitAmount) * 100))
+                      : 0;
+                    const barColor =
+                      budget?.status === 'EXCEEDED'
+                        ? 'bg-expense'
+                        : budget?.status === 'WARNING'
+                          ? 'bg-amber-500'
+                          : 'bg-income';
+
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => openBudgetModal(cat)}
+                        className="w-full rounded-2xl bg-slate-50 p-2.5 text-left ring-1 ring-slate-200/70 transition active:scale-[0.99]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="flex h-7 w-7 items-center justify-center rounded-xl text-white"
+                              style={{ backgroundColor: cat.color }}
+                            >
+                              <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="text-xs font-bold text-slate-800">
+                              {localizeCategoryName(cat.id, cat.name)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                            <span>{formatMoney(spent, { hidden: hideBalance })}</span>
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                          </div>
+                        </div>
+
+                        {budget ? (
+                          <div className="mt-2">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className={`h-full rounded-full transition-all ${barColor}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="mt-1 flex justify-between text-[10px] font-medium text-slate-500">
+                              <span>
+                                {budget.status === 'EXCEEDED'
+                                  ? t('reports.budgetExceeded')
+                                  : budget.status === 'WARNING'
+                                    ? t('reports.budgetWarning')
+                                    : t('reports.budgetSafe')}
+                              </span>
+                              <span>
+                                {formatMoney(budget.limitAmount, { hidden: hideBalance })}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            {t('reports.noBudgetSet')}
+                          </p>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -340,14 +369,16 @@ export function ReportsScreen() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setEditingCat(null)}
             className="absolute inset-0 bg-slate-900/45"
           />
           <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
-                Ngân sách: {editingCat.name}
+                {t('reports.budgetModalTitle', {
+                  name: localizeCategoryName(editingCat.id, editingCat.name),
+                })}
               </h4>
               <button
                 type="button"
@@ -360,17 +391,18 @@ export function ReportsScreen() {
 
             <div className="mt-3">
               <label className="text-xs font-medium text-slate-500">
-                Hạn mức chi tháng {Number(month)}/{year} (VNĐ)
+                {t('reports.budgetModalLabel', { month: Number(month), year })} ({currencySpec.symbol})
               </label>
               <input
                 type="text"
                 inputMode="numeric"
                 value={limitText}
                 onChange={(e) => setLimitText(e.target.value.replace(/\D/g, ''))}
+                placeholder={t('reports.budgetLimitPlaceholder')}
                 className="mt-1 w-full rounded-2xl bg-slate-50 px-3 py-2.5 text-base font-bold text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
               />
               <p className="mt-1 text-xs font-semibold text-transfer">
-                {limitText ? `${formatNumberInputDots(Number(limitText))} đ` : '0 đ'}
+                {formatMoney(limitText ? Number(limitText) : 0)}
               </p>
             </div>
 
@@ -381,7 +413,7 @@ export function ReportsScreen() {
                   onClick={() => void handleDeleteBudget()}
                   className="rounded-2xl bg-rose-50 px-3 py-2.5 text-xs font-bold text-expense ring-1 ring-rose-200"
                 >
-                  Xóa hạn mức
+                  {t('reports.deleteBudget')}
                 </button>
               )}
               <button
@@ -389,7 +421,7 @@ export function ReportsScreen() {
                 onClick={() => void handleSaveBudget()}
                 className="flex-1 rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
               >
-                Lưu ngân sách
+                {t('reports.saveBudget')}
               </button>
             </div>
           </div>
@@ -399,7 +431,10 @@ export function ReportsScreen() {
       {ceoModalOpen && ceoReportCard && (
         <CeoReportCardModal
           card={ceoReportCard}
-          companyTitle={companyState?.levelTitle ?? 'Small Office'}
+          companyTitle={localizeLevelTitle(
+            companyState?.level ?? 1,
+            companyState?.levelTitle ?? 'Small Office'
+          )}
           hideBalance={hideBalance}
           onClose={() => setCeoModalOpen(false)}
         />

@@ -1,4 +1,10 @@
 import type { ISqliteDriver } from '../db/types';
+import {
+  isValidCurrencyCode,
+  isValidLanguageCode,
+  type CurrencyCode,
+  type LanguageCode,
+} from '../i18n';
 import type { LightingMode } from './types';
 
 export interface AppSettingsState {
@@ -7,6 +13,8 @@ export interface AppSettingsState {
   bgmEnabled: boolean;
   batterySaver: boolean;
   lightingMode: LightingMode;
+  language: LanguageCode;
+  currency: CurrencyCode;
   lastAccountId: string;
   lastExpenseCategoryId: string;
   lastIncomeCategoryId: string;
@@ -33,12 +41,16 @@ export class SettingsService {
       'SELECT key, value FROM app_settings'
     );
     const map = new Map(rows.map((r) => [r.key, r.value]));
+    const rawLang = map.get('language');
+    const rawCur = map.get('currency');
     return {
       hideBalance: map.get('hide_balance') === 'true',
       sfxEnabled: map.get('sfx_enabled') !== 'false',
       bgmEnabled: map.get('bgm_enabled') !== 'false',
       batterySaver: map.get('battery_saver') === 'true',
       lightingMode: parseLightingMode(map.get('lighting_mode')),
+      language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
+      currency: isValidCurrencyCode(rawCur) ? rawCur : 'VND',
       lastAccountId: map.get('last_account_id') ?? 'acc_cash',
       lastExpenseCategoryId: map.get('last_expense_category_id') ?? 'cat_exp_food',
       lastIncomeCategoryId: map.get('last_income_category_id') ?? 'cat_inc_salary',

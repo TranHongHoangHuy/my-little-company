@@ -1,4 +1,5 @@
 import type { LightingMode } from '../../domain/types';
+import { t, type TranslationKey } from '../../i18n';
 
 export type EffectiveLightingPreset = 'DAY' | 'SUNSET' | 'NIGHT';
 
@@ -33,6 +34,10 @@ export const LIGHTING_MODE_LABELS: Record<LightingMode, string> = {
   SUNSET: 'Hoàng hôn',
   NIGHT: 'Đêm',
 };
+
+export function getLightingModeLabel(mode: LightingMode): string {
+  return t(`office.lightingMode.${mode}` as TranslationKey);
+}
 
 export function resolveEffectiveLighting(
   mode: LightingMode,

@@ -14,14 +14,9 @@ import {
 } from 'lucide-react';
 import { COMPANY_LEVELS, DAILY_TX_REWARD_CAP } from '../../domain/companyProgressionService';
 import type { ShopCategory } from '../../domain/types';
+import type { TranslationKey } from '../../i18n';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
-
-const CATEGORY_LABELS: Record<ShopCategory, string> = {
-  DECOR: 'Trang trí',
-  UPGRADE: 'Nâng cấp',
-  UNIFORM: 'Trang phục',
-  STAFF: 'Nhân sự',
-};
 
 const CATEGORY_STYLES: Record<
   ShopCategory,
@@ -62,6 +57,8 @@ export function ShopAndQuestsScreen() {
   const toggleEquipShopItem = useAppStore((s) => s.toggleEquipShopItem);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
+  const { t, localizeLevelTitle } = useI18n();
+
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -81,11 +78,11 @@ export function ShopAndQuestsScreen() {
       const outcome = await claimQuest(questKey);
       setFeedback(
         outcome.leveledUp
-          ? `Nhận +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu! Chúc mừng lên Cấp ${outcome.newLevel}!`
-          : `Đã nhận +${outcome.awardedXp} XP và +${outcome.awardedCoins} Xu Công Ty!`
+          ? `${t('shop.claimQuestToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })} • ${t('hud.levelShort', { level: outcome.newLevel })}!`
+          : t('shop.claimQuestToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })
       );
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Không thể nhận thưởng');
+      setFeedback(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     } finally {
       setBusyKey(null);
     }
@@ -98,11 +95,11 @@ export function ShopAndQuestsScreen() {
       const outcome = await claimAchievement(achievementId);
       setFeedback(
         outcome.leveledUp
-          ? `Mở huy hiệu +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu! Chúc mừng lên Cấp ${outcome.newLevel}!`
-          : `Đã nhận thưởng thành tựu: +${outcome.awardedXp} XP & +${outcome.awardedCoins} Xu Công Ty!`
+          ? `${t('shop.claimAchToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })} • ${t('hud.levelShort', { level: outcome.newLevel })}!`
+          : t('shop.claimAchToast', { xp: outcome.awardedXp, coins: outcome.awardedCoins })
       );
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Không thể nhận thưởng thành tựu');
+      setFeedback(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     } finally {
       setBusyKey(null);
     }
@@ -113,9 +110,9 @@ export function ShopAndQuestsScreen() {
     setFeedback(null);
     try {
       const bought = await purchaseShopItem(itemId);
-      setFeedback(`Đã mua & lắp đặt "${bought.name}" vào văn phòng!`);
+      setFeedback(t('shop.purchasedToast', { name: bought.name }));
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Không thể mua vật phẩm');
+      setFeedback(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     } finally {
       setBusyKey(null);
     }
@@ -127,7 +124,7 @@ export function ShopAndQuestsScreen() {
     try {
       await toggleEquipShopItem(itemId, nextEquipped);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Không thể thay đổi trạng thái');
+      setFeedback(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     } finally {
       setBusyKey(null);
     }
@@ -143,15 +140,17 @@ export function ShopAndQuestsScreen() {
           className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 active:scale-95"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Văn phòng</span>
+          <span>{t('app.backToOffice')}</span>
         </button>
         <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-700 ring-1 ring-amber-200">
           <Coins className="h-3.5 w-3.5 text-coin" />
-          <span>{companyState?.coins ?? 100} Xu Công Ty</span>
+          <span>
+            {companyState?.coins ?? 100} {t('shop.companyCoins')}
+          </span>
         </span>
       </div>
 
-      {/* Sub-Tabs: Nhiệm vụ | Thành tựu | Cửa hàng */}
+      {/* Sub-Tabs */}
       <div className="mb-2.5 flex gap-1 rounded-2xl bg-white p-1 ring-1 ring-slate-200">
         <button
           type="button"
@@ -161,7 +160,7 @@ export function ShopAndQuestsScreen() {
           }`}
         >
           <Gift className="h-3.5 w-3.5" />
-          <span>Nhiệm vụ</span>
+          <span className="truncate">{t('shop.tabQuests')}</span>
           {claimableCount > 0 && (
             <span className="rounded-full bg-expense px-1.5 py-0.5 text-[10px] leading-none text-white">
               {claimableCount}
@@ -177,7 +176,7 @@ export function ShopAndQuestsScreen() {
           }`}
         >
           <Trophy className="h-3.5 w-3.5" />
-          <span>Thành tựu</span>
+          <span className="truncate">{t('shop.tabAchievements')}</span>
           {claimableAchCount > 0 && (
             <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] leading-none text-white">
               {claimableAchCount}
@@ -193,7 +192,7 @@ export function ShopAndQuestsScreen() {
           }`}
         >
           <ShoppingBag className="h-3.5 w-3.5" />
-          <span>Cửa hàng</span>
+          <span className="truncate">{t('shop.tabShop')}</span>
         </button>
       </div>
 
@@ -210,9 +209,12 @@ export function ShopAndQuestsScreen() {
             <div className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200/80">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-[11px] font-semibold text-slate-400">Cấp độ Công ty</p>
+                  <p className="text-[11px] font-semibold text-slate-400">
+                    {t('shop.companyLevel', { level: currentLevel })}
+                  </p>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Cấp {currentLevel} — {companyState?.levelTitle ?? 'Small Office'}
+                    {t('hud.levelShort', { level: currentLevel })} —{' '}
+                    {localizeLevelTitle(currentLevel, companyState?.levelTitle ?? 'Small Office')}
                   </h3>
                 </div>
                 <div className="rounded-2xl bg-amber-50 p-2 text-amber-600">
@@ -222,18 +224,22 @@ export function ShopAndQuestsScreen() {
 
               <div className="mt-2.5 grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-2xl bg-slate-50 p-2">
-                  <p className="text-[10px] font-semibold text-slate-400">Điểm XP</p>
+                  <p className="text-[10px] font-semibold text-slate-400">{t('shop.xpLabel')}</p>
                   <p className="text-xs font-bold text-slate-900">{xp} XP</p>
                 </div>
                 <div className="rounded-2xl bg-slate-50 p-2">
-                  <p className="text-[10px] font-semibold text-slate-400">Chuỗi ngày</p>
+                  <p className="text-[10px] font-semibold text-slate-400">
+                    {t('shop.streakLabel')}
+                  </p>
                   <p className="inline-flex items-center gap-1 text-xs font-bold text-orange-600">
                     <Flame className="h-3.5 w-3.5" />
                     {companyState?.streakDays ?? 0}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-slate-50 p-2">
-                  <p className="text-[10px] font-semibold text-slate-400">Thưởng giao dịch</p>
+                  <p className="text-[10px] font-semibold text-slate-400">
+                    {t('shop.dailyTxLabel')}
+                  </p>
                   <p className="text-xs font-bold text-slate-900">
                     {companyState?.dailyTxRewardCount ?? 0}/{DAILY_TX_REWARD_CAP}
                   </p>
@@ -243,24 +249,28 @@ export function ShopAndQuestsScreen() {
 
             {/* Daily Quests */}
             <QuestGroup
-              title="Nhiệm vụ Hàng ngày"
+              title={t('shop.dailyQuests')}
               quests={dailyQuests}
               busyKey={busyKey}
+              claimLabel={t('shop.claim')}
+              claimedLabel={t('shop.claimed')}
               onClaim={(k) => void handleClaim(k)}
             />
 
             {/* Weekly Quests */}
             <QuestGroup
-              title="Nhiệm vụ Tuần này"
+              title={t('shop.weeklyQuests')}
               quests={weeklyQuests}
               busyKey={busyKey}
+              claimLabel={t('shop.claim')}
+              claimedLabel={t('shop.claimed')}
               onClaim={(k) => void handleClaim(k)}
             />
 
             {/* Company Level Roadmap */}
             <div className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200/80">
               <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                Lộ trình {COMPANY_LEVELS.length} Cấp độ Công ty
+                {t('shop.roadmapTitle', { count: COMPANY_LEVELS.length })}
               </h4>
               <div className="space-y-1.5">
                 {COMPANY_LEVELS.map((lvl) => {
@@ -276,10 +286,11 @@ export function ShopAndQuestsScreen() {
                     >
                       <div>
                         <p className="text-xs font-bold text-slate-900">
-                          Cấp {lvl.level}: {lvl.title}
+                          {t('hud.levelShort', { level: lvl.level })}:{' '}
+                          {localizeLevelTitle(lvl.level, lvl.title)}
                         </p>
                         <p className="text-[10px] text-slate-500">
-                          Mốc {lvl.minXp} XP • Tối đa {lvl.maxStaff} nhân viên
+                          {t('shop.levelMeta', { xp: lvl.minXp, staff: lvl.maxStaff })}
                         </p>
                       </div>
                       {unlocked ? (
@@ -299,9 +310,14 @@ export function ShopAndQuestsScreen() {
             <div className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200/80">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-[11px] font-semibold text-slate-400">Huy hiệu Công ty</p>
+                  <p className="text-[11px] font-semibold text-slate-400">
+                    {t('shop.tabAchievements')}
+                  </p>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Đã mở khóa {unlockedAchCount}/{achievements.length} Thành tựu
+                    {t('shop.achievementsCount', {
+                      unlocked: unlockedAchCount,
+                      total: achievements.length,
+                    })}
                   </h3>
                 </div>
                 <div className="rounded-2xl bg-amber-50 p-2 text-amber-600">
@@ -347,7 +363,7 @@ export function ShopAndQuestsScreen() {
                         <div className="flex items-start justify-between gap-2">
                           <h4 className="text-sm font-bold text-slate-900">{ach.title}</h4>
                           <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200">
-                            +{ach.rewardXp} XP • +{ach.rewardCoins} Xu
+                            +{ach.rewardXp} XP • +{ach.rewardCoins}
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-slate-500">{ach.description}</p>
@@ -367,7 +383,7 @@ export function ShopAndQuestsScreen() {
 
                           {ach.claimed ? (
                             <span className="rounded-xl bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-income">
-                              Đã nhận
+                              {t('shop.claimed')}
                             </span>
                           ) : ach.claimable ? (
                             <button
@@ -376,11 +392,11 @@ export function ShopAndQuestsScreen() {
                               onClick={() => void handleClaimAchievement(ach.id)}
                               className="rounded-xl bg-amber-500 px-3 py-1 text-[11px] font-bold text-white shadow-sm active:scale-95"
                             >
-                              Nhận thưởng
+                              {t('shop.claim')}
                             </button>
                           ) : (
                             <span className="rounded-xl bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-400">
-                              Chưa đạt
+                              {t('shop.inProgress')}
                             </span>
                           )}
                         </div>
@@ -417,19 +433,21 @@ export function ShopAndQuestsScreen() {
                             CATEGORY_STYLES[item.category].badge
                           }`}
                         >
-                          {CATEGORY_LABELS[item.category]}
+                          {t(`shop.category.${item.category}` as TranslationKey)}
                         </span>
                         <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                          Cấp {item.requiredLevel}+
+                          {t('shop.lockedLevel', { level: item.requiredLevel })}+
                         </span>
                         {item.speedBonus > 0 && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-income">
-                            <Sparkles className="h-2.5 w-2.5" />+{Math.round(item.speedBonus * 100)}% tốc độ
+                            <Sparkles className="h-2.5 w-2.5" />
+                            {t('shop.speedBonus', { pct: Math.round(item.speedBonus * 100) })}
                           </span>
                         )}
                         {item.staffBonus > 0 && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-transfer">
-                            <UserPlus className="h-2.5 w-2.5" />+{item.staffBonus} NV
+                            <UserPlus className="h-2.5 w-2.5" />
+                            {t('shop.staffBonus', { count: item.staffBonus })}
                           </span>
                         )}
                       </div>
@@ -450,12 +468,12 @@ export function ShopAndQuestsScreen() {
                             : 'border-slate-300 bg-slate-100 text-slate-700 ring-1 ring-slate-200'
                         }`}
                       >
-                        {item.equipped ? 'Đang trưng bày (Tắt)' : 'Bật trang bị'}
+                        {item.equipped ? `${t('shop.equipped')} (${t('shop.unequip')})` : t('shop.equip')}
                       </button>
                     ) : !item.unlockedByLevel ? (
                       <span className="inline-flex items-center gap-1 rounded-2xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400">
                         <Lock className="h-3.5 w-3.5" />
-                        <span>Mở khóa ở Cấp {item.requiredLevel}</span>
+                        <span>{t('shop.lockedLevel', { level: item.requiredLevel })}</span>
                       </span>
                     ) : (
                       <button
@@ -469,7 +487,11 @@ export function ShopAndQuestsScreen() {
                         }`}
                       >
                         <Coins className="h-3.5 w-3.5 text-yellow-100" />
-                        <span>{canAfford ? `Mua ${item.cost} Xu` : `Thiếu Xu (${item.cost})`}</span>
+                        <span>
+                          {canAfford
+                            ? t('shop.buyCoins', { cost: item.cost })
+                            : t('shop.lowCoinsCost', { cost: item.cost })}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -487,11 +509,15 @@ function QuestGroup({
   title,
   quests,
   busyKey,
+  claimLabel,
+  claimedLabel,
   onClaim,
 }: {
   title: string;
   quests: ReturnType<typeof useAppStore.getState>['quests'];
   busyKey: string | null;
+  claimLabel: string;
+  claimedLabel: string;
   onClaim: (questKey: string) => void;
 }) {
   return (
@@ -508,7 +534,7 @@ function QuestGroup({
                   <p className="mt-0.5 text-[11px] text-slate-500">{q.description}</p>
                 </div>
                 <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200">
-                  +{q.rewardXp} XP • +{q.rewardCoins} Xu
+                  +{q.rewardXp} XP • +{q.rewardCoins}
                 </span>
               </div>
 
@@ -527,7 +553,7 @@ function QuestGroup({
 
                 {q.claimed ? (
                   <span className="rounded-xl bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-income">
-                    Đã nhận
+                    {claimedLabel}
                   </span>
                 ) : q.claimable ? (
                   <button
@@ -536,7 +562,7 @@ function QuestGroup({
                     onClick={() => onClaim(q.key)}
                     className="rounded-xl bg-amber-500 px-3 py-1 text-[11px] font-bold text-white shadow-sm active:scale-95"
                   >
-                    Nhận thưởng
+                    {claimLabel}
                   </button>
                 ) : null}
               </div>

@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { t, type TranslationKey } from '../i18n';
 import { STAFF_ROSTER, type DepartmentId } from '../simulation/officeWorld';
 import { resolveLevelFromXp } from './companyProgressionService';
 import type { OfficeJobEvent, StaffAccessory, StaffStatView } from './types';
@@ -92,10 +93,13 @@ export class StaffStatsService {
 
     return STAFF_ROSTER.map((profile) => {
       const row = rowMap.get(profile.id);
-      const meta = STAFF_CAREER_META[profile.id] ?? {
-        roleTitle: 'Chuyên viên Văn phòng',
-        quote: 'Luôn sẵn sàng xử lý hồ sơ tài chính!',
-      };
+      const hasMeta = Boolean(STAFF_CAREER_META[profile.id]);
+      const roleTitle = hasMeta
+        ? t(`staff.${profile.id}.role` as TranslationKey)
+        : t('staff.default.role');
+      const quote = hasMeta
+        ? t(`staff.${profile.id}.quote` as TranslationKey)
+        : t('staff.default.quote');
       const defaultAccessory: StaffAccessory = profile.accessory ?? 'none';
       const customAccessory = parseAccessory(row?.custom_accessory);
 
@@ -103,8 +107,8 @@ export class StaffStatsService {
         staffId: profile.id,
         name: profile.name,
         department: profile.department,
-        roleTitle: meta.roleTitle,
-        quote: meta.quote,
+        roleTitle,
+        quote,
         handledCount: Number(row?.handled_count ?? 0),
         handledVolume: Number(row?.handled_volume ?? 0),
         defaultAccessory,

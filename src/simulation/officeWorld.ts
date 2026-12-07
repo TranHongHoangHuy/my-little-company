@@ -1,4 +1,4 @@
-import { formatVnd } from '../domain/formatters';
+import { formatActiveMoney, getActiveCurrencySpec, t } from '../i18n';
 import type {
   CarryVisual,
   CfoInsightSummary,
@@ -272,49 +272,57 @@ export function buildSmartHuddleQuotes(ctx: HuddleQuoteContext): string[] {
 
   const topSpike = ctx.cfoInsight?.spikingCategories?.[0];
   if (topSpike) {
-    quotes.push(`⚠️ ${topSpike.categoryName} tăng +${topSpike.increasePct}%!`);
+    quotes.push(
+      t('huddle.spikeQuote', {
+        category: topSpike.categoryName,
+        pct: topSpike.increasePct,
+      })
+    );
   }
 
   const overdueCount = ctx.debtSummary?.overdueCount ?? 0;
   const activeLendCount = ctx.debtSummary?.activeLendCount ?? 0;
   if (overdueCount > 0) {
-    quotes.push(`⏰ Có ${overdueCount} khoản nợ quá hạn!`);
+    quotes.push(t('huddle.overdueQuote', { count: overdueCount }));
   } else if (activeLendCount > 0) {
-    quotes.push(`📋 Còn ${activeLendCount} khoản cho vay chờ thu!`);
+    quotes.push(t('huddle.activeLendQuote', { count: activeLendCount }));
   }
 
   if (ctx.currentMonthReport) {
     if (ctx.currentMonthReport.netSavings > 0) {
-      quotes.push('📈 Tháng này tiết kiệm dương rồi!');
+      quotes.push(t('huddle.positiveSavingsQuote'));
     } else if (
       ctx.currentMonthReport.totalExpense > ctx.currentMonthReport.totalIncome &&
       ctx.currentMonthReport.totalExpense > 0
     ) {
-      quotes.push('🛡️ Chi đang vượt thu, giữ kỷ luật!');
+      quotes.push(t('huddle.overspendQuote'));
     }
   }
 
   const activeHighGoal = ctx.savingGoals?.find((g) => !g.completed && g.progressPct >= 50);
   const completedGoal = ctx.savingGoals?.find((g) => g.completed);
   if (activeHighGoal) {
-    quotes.push(`🎯 Hũ ${activeHighGoal.name} đạt ${activeHighGoal.progressPct}%!`);
+    quotes.push(
+      t('huddle.goalProgressQuote', {
+        name: activeHighGoal.name,
+        pct: activeHighGoal.progressPct,
+      })
+    );
   } else if (completedGoal) {
-    quotes.push('🏆 Đã có hũ tiết kiệm cán đích!');
+    quotes.push(t('huddle.goalDoneQuote'));
   }
 
   if (ctx.cfoInsight && ctx.cfoInsight.safeToSpendToday > 0) {
     quotes.push(
       ctx.hideBalance
-        ? '💡 Hạn mức hôm nay vẫn an toàn!'
-        : `💡 Nay tiêu an toàn ${formatVnd(ctx.cfoInsight.safeToSpendToday)}!`
+        ? t('huddle.safeLimitHiddenQuote')
+        : t('huddle.safeLimitAmountQuote', {
+            amount: formatActiveMoney(ctx.cfoInsight.safeToSpendToday),
+          })
     );
   }
 
-  quotes.push(
-    '💪 Sẵn sàng duyệt sổ sách hôm nay!',
-    '☕ Tinh thần toàn công ty 100%!',
-    '🚀 Quyết tâm bứt phá tài chính!'
-  );
+  quotes.push(t('huddle.fallback1'), t('huddle.fallback2'), t('huddle.fallback3'));
 
   return quotes;
 }
@@ -356,15 +364,17 @@ function roomToStation(room: RoomId): JobStationKey {
 
 export function computeVaultStackCount(cashBalance: number): number {
   if (cashBalance <= 0) return 0;
-  return Math.min(24, Math.max(1, Math.ceil(cashBalance / 500_000)));
+  const unit = getActiveCurrencySpec().vaultStackUnit;
+  return Math.min(24, Math.max(1, Math.ceil(cashBalance / unit)));
 }
 
 export function computeTreasuryLedLevel(digitalBalance: number): number {
   if (digitalBalance <= 0) return 0;
-  if (digitalBalance < 1_000_000) return 1;
-  if (digitalBalance < 5_000_000) return 2;
-  if (digitalBalance < 15_000_000) return 3;
-  if (digitalBalance < 50_000_000) return 4;
+  const [t1, t2, t3, t4] = getActiveCurrencySpec().treasuryLedThresholds;
+  if (digitalBalance < t1) return 1;
+  if (digitalBalance < t2) return 2;
+  if (digitalBalance < t3) return 3;
+  if (digitalBalance < t4) return 4;
   return 5;
 }
 
@@ -634,7 +644,7 @@ export class OfficeSimulationWorld {
   }
 
   triggerTeamHuddle(quotes: string[]): void {
-    const safeQuotes = quotes.length > 0 ? quotes : ['💪 Tinh thần toàn công ty 100%!'];
+    const safeQuotes = quotes.length > 0 ? quotes : [t('huddle.fallback2')];
     this.sparkleBursts.push({
       id: `spk_huddle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       x: 0,
@@ -690,7 +700,7 @@ export class OfficeSimulationWorld {
     const isPartner = kind === 'PARTNER';
     const profile: StaffProfile = {
       id: `visitor_${Date.now()}_${this.visitorSeq}`,
-      name: isPartner ? 'Đối tác' : 'Khách VIP',
+      name: isPartner ? t('office.visitorPartner') : t('office.visitorClient'),
       department: 'RECEPTION',
       homeStation: 'EXIT',
       shirtColor: '#F8FAFC',
@@ -714,7 +724,9 @@ export class OfficeSimulationWorld {
       carriedItem: isPartner || tier === 'LARGE' ? 'SUITCASE_CASH' : 'DIGITAL_DOC',
       carryStacks: 1,
       approvalProgress: null,
-      chatBubble: isPartner ? '🤝 Đối tác' : '💼 Khách hàng',
+      chatBubble: isPartner
+        ? t('office.visitorBubblePartner')
+        : t('office.visitorBubbleClient'),
       activeJob: null,
       waypoints: findPathToPoint(exitPos, receptionSlot, this.layout),
       idleMode: 'AT_DESK',

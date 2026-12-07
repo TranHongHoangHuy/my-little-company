@@ -1,5 +1,5 @@
-import { formatVnd } from '../../domain/formatters';
 import type { CategoryBreakdownItem } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 
 interface DonutChartProps {
   items: CategoryBreakdownItem[];
@@ -8,6 +8,7 @@ interface DonutChartProps {
 }
 
 export function DonutChart({ items, totalExpense, hideBalance }: DonutChartProps) {
+  const { t, formatMoney } = useI18n();
   const size = 152;
   const strokeWidth = 22;
   const radius = (size - strokeWidth) / 2;
@@ -50,10 +51,10 @@ export function DonutChart({ items, totalExpense, hideBalance }: DonutChartProps
 
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-          Tổng chi
+          {t('reports.totalExpense')}
         </span>
         <span className="mt-0.5 max-w-[92px] truncate text-xs font-bold text-slate-900">
-          {hideBalance ? '****** đ' : formatVnd(totalExpense)}
+          {formatMoney(totalExpense, { hidden: hideBalance })}
         </span>
       </div>
     </div>

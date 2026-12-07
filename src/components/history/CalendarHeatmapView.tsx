@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
-import { formatVnd, getTodayIsoDate } from '../../domain/formatters';
+import { getTodayIsoDate } from '../../domain/formatters';
 import type { DailyTransactionGroup, TransactionRecord } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { CategoryIcon } from '../common/CategoryIcon';
 
 interface CalendarHeatmapViewProps {
@@ -13,17 +14,17 @@ interface CalendarHeatmapViewProps {
   onEditTx: (tx: TransactionRecord) => void;
 }
 
-const WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-
-export function formatCompactAmount(amount: number): string {
+export function formatCompactAmount(amount: number, lang = 'vi'): string {
   const abs = Math.abs(Math.trunc(amount));
   if (abs >= 1_000_000_000) {
     const val = abs / 1_000_000_000;
-    return `${val >= 10 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '')}tỷ`;
+    const num = val >= 10 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '');
+    return `${num}${lang === 'vi' ? 'tỷ' : 'B'}`;
   }
   if (abs >= 1_000_000) {
     const val = abs / 1_000_000;
-    return `${val >= 10 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '')}tr`;
+    const num = val >= 10 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '');
+    return `${num}${lang === 'vi' ? 'tr' : 'M'}`;
   }
   if (abs >= 1_000) {
     return `${Math.round(abs / 1_000)}k`;
@@ -40,6 +41,7 @@ export function CalendarHeatmapView({
   onAddForDate,
   onEditTx,
 }: CalendarHeatmapViewProps) {
+  const { t, language, formatMoney, localizeAccountName, localizeCategoryName } = useI18n();
   const today = getTodayIsoDate();
   const [year, month] = monthKey.split('-').map(Number);
   const firstDay = new Date(Date.UTC(year, month - 1, 1));
@@ -70,6 +72,15 @@ export function CalendarHeatmapView({
   while (cells.length % 7 !== 0) cells.push(null);
 
   const selectedGroup = groupMap.get(selectedDate);
+  const weekdayHeaders = [
+    t('quickAdd.weekday.mon'),
+    t('quickAdd.weekday.tue'),
+    t('quickAdd.weekday.wed'),
+    t('quickAdd.weekday.thu'),
+    t('quickAdd.weekday.fri'),
+    t('quickAdd.weekday.sat'),
+    t('quickAdd.weekday.sun'),
+  ];
 
   return (
     <div className="space-y-3">
@@ -77,17 +88,17 @@ export function CalendarHeatmapView({
       <div className="rounded-3xl bg-white p-3.5 shadow-sm ring-1 ring-slate-200/80">
         <div className="mb-2 flex items-center justify-between text-[11px]">
           <span className="font-bold text-slate-800">
-            Nhiệt độ chi tiêu Tháng {month}/{year}
+            {t('history.heatmapTitle', { month: `${month}/${year}` })}
           </span>
           {cutoffDay > 0 && (
             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-income ring-1 ring-emerald-200">
-              {noSpendDaysCount} ngày không chi
+              {t('history.noSpendDays', { count: noSpendDaysCount })}
             </span>
           )}
         </div>
 
         <div className="grid grid-cols-7 gap-1 text-center">
-          {WEEKDAY_HEADERS.map((wd) => (
+          {weekdayHeaders.map((wd) => (
             <div key={wd} className="pb-1 text-[10px] font-bold text-slate-400">
               {wd}
             </div>
@@ -146,12 +157,12 @@ export function CalendarHeatmapView({
                       <>
                         {exp > 0 && (
                           <span className="text-[9px] font-bold text-expense">
-                            -{formatCompactAmount(exp)}
+                            -{formatCompactAmount(exp, language)}
                           </span>
                         )}
                         {inc > 0 && (
                           <span className="text-[9px] font-bold text-income">
-                            +{formatCompactAmount(inc)}
+                            +{formatCompactAmount(inc, language)}
                           </span>
                         )}
                       </>
@@ -165,18 +176,18 @@ export function CalendarHeatmapView({
 
         {/* Heat Legend */}
         <div className="mt-2.5 flex items-center justify-end gap-2 text-[10px] font-medium text-slate-500">
-          <span>Mức chi:</span>
+          <span>{t('history.heatLevel')}</span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded bg-amber-100 ring-1 ring-amber-300" />
-            Nhẹ
+            {t('history.heatLight')}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded bg-orange-200 ring-1 ring-orange-400" />
-            Vừa
+            {t('history.heatMed')}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded bg-rose-200 ring-1 ring-rose-400" />
-            Cao
+            {t('history.heatHigh')}
           </span>
         </div>
       </div>
@@ -187,24 +198,21 @@ export function CalendarHeatmapView({
           <div>
             <p className="text-xs font-extrabold text-slate-900">
               {selectedDate === today
-                ? `Hôm nay (${selectedDate.split('-').reverse().join('/')})`
-                : `Ngày ${selectedDate.split('-').reverse().join('/')}`}
+                ? `${t('app.today')} (${selectedDate.split('-').reverse().join('/')})`
+                : t('history.dateLabel', { date: selectedDate.split('-').reverse().join('/') })}
             </p>
             <div className="flex items-center gap-2 text-[11px] font-semibold">
               <span className="text-income">
-                Thu:{' '}
-                {hideBalance
-                  ? '******'
-                  : formatVnd(selectedGroup?.dailyIncome ?? 0, {
-                      showPlus: (selectedGroup?.dailyIncome ?? 0) > 0,
-                    })}
+                {t('hud.incomeShort')}:{' '}
+                {formatMoney(selectedGroup?.dailyIncome ?? 0, {
+                  showPlus: (selectedGroup?.dailyIncome ?? 0) > 0,
+                  hidden: hideBalance,
+                })}
               </span>
               <span className="text-slate-300">•</span>
               <span className="text-expense">
-                Chi:{' '}
-                {hideBalance
-                  ? '******'
-                  : formatVnd(-(selectedGroup?.dailyExpense ?? 0))}
+                {t('hud.expenseShort')}:{' '}
+                {formatMoney(-(selectedGroup?.dailyExpense ?? 0), { hidden: hideBalance })}
               </span>
             </div>
           </div>
@@ -215,29 +223,31 @@ export function CalendarHeatmapView({
             className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm active:scale-95"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Ghi ngày này</span>
+            <span>{t('history.recordThisDay')}</span>
           </button>
         </div>
 
         {!selectedGroup || selectedGroup.items.length === 0 ? (
           <p className="px-4 py-5 text-center text-xs text-slate-400">
-            Không có giao dịch nào trong ngày này.
+            {t('history.noTxThisDay')}
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
             {selectedGroup.items.map((tx) => {
               const isTransfer = tx.type === 'TRANSFER';
+              const srcAcc = localizeAccountName(tx.accountId, tx.accountName);
+              const dstAcc = tx.toAccountId
+                ? localizeAccountName(tx.toAccountId, tx.toAccountName ?? '')
+                : tx.toAccountName ?? '';
               const title = isTransfer
-                ? `Chuyển: ${tx.accountName} → ${tx.toAccountName ?? ''}`
-                : (tx.categoryName ?? 'Khác');
+                ? t('history.transferTitle', { from: srcAcc, to: dstAcc })
+                : localizeCategoryName(tx.categoryId, tx.categoryName) ||
+                  t('history.transferLabel');
               const badgeColor = isTransfer ? '#2563EB' : (tx.categoryColor ?? '#64748B');
-              const amountText = hideBalance
-                ? '****** đ'
-                : tx.type === 'INCOME'
-                  ? formatVnd(tx.amount, { showPlus: true })
-                  : tx.type === 'EXPENSE'
-                    ? formatVnd(-tx.amount)
-                    : formatVnd(tx.amount);
+              const amountText = formatMoney(
+                tx.type === 'EXPENSE' ? -tx.amount : tx.amount,
+                { showPlus: tx.type === 'INCOME', hidden: hideBalance }
+              );
               const amountTone =
                 tx.type === 'INCOME'
                   ? 'text-income'
@@ -265,7 +275,7 @@ export function CalendarHeatmapView({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-bold text-slate-900">{title}</p>
                       <p className="truncate text-[11px] text-slate-500">
-                        {tx.note ? `${tx.note} • ${tx.accountName}` : tx.accountName}
+                        {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
                       </p>
                     </div>
                   </div>

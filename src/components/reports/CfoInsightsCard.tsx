@@ -1,6 +1,6 @@
 import { Bot, ShieldAlert, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react';
-import { formatVnd } from '../../domain/formatters';
 import type { CfoInsightSummary } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 
 interface CfoInsightsCardProps {
   insight: CfoInsightSummary;
@@ -8,6 +8,8 @@ interface CfoInsightsCardProps {
 }
 
 export function CfoInsightsCard({ insight, hideBalance }: CfoInsightsCardProps) {
+  const { t, formatMoney } = useI18n();
+
   return (
     <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 p-4 text-white shadow-md">
       <div className="flex items-center justify-between gap-2">
@@ -16,35 +18,39 @@ export function CfoInsightsCard({ insight, hideBalance }: CfoInsightsCardProps) 
             <Bot className="h-4 w-4" />
           </span>
           <div>
-            <h3 className="text-sm font-extrabold">Trợ lý CFO Nội bộ</h3>
-            <p className="text-[10px] text-slate-300">Phân tích dòng tiền thông minh • 100% Offline</p>
+            <h3 className="text-sm font-extrabold">{t('cfo.title')}</h3>
+            <p className="text-[10px] text-slate-300">{t('cfo.subtitle')}</p>
           </div>
         </div>
         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/30">
           <Sparkles className="h-3 w-3" />
-          <span>{insight.remainingDays > 0 ? `Còn ${insight.remainingDays} ngày` : 'Đã khép sổ'}</span>
+          <span>
+            {insight.remainingDays > 0
+              ? t('cfo.remainingDays', { days: insight.remainingDays })
+              : t('cfo.closedMonth')}
+          </span>
         </span>
       </div>
 
       {/* Core Metric: Safe-to-Spend Today */}
       <div className="mt-3 rounded-2xl bg-white/10 px-3.5 py-2.5 ring-1 ring-white/15">
         <p className="text-[11px] font-semibold text-slate-300">
-          Hạn mức chi an toàn hôm nay
+          {t('cfo.safeToSpendTodayLabel')}
         </p>
         {insight.remainingDays > 0 ? (
           <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-amber-300">
-            {hideBalance ? '****** đ' : `${formatVnd(insight.safeToSpendToday)}`}
-            <span className="ml-1 text-xs font-semibold text-slate-300">/ ngày</span>
+            {formatMoney(insight.safeToSpendToday, { hidden: hideBalance })}
+            <span className="ml-1 text-xs font-semibold text-slate-300">
+              / {t('app.dayShort')}
+            </span>
           </p>
         ) : (
-          <p className="mt-0.5 text-base font-extrabold text-slate-200">
-            Tháng đã khép sổ
-          </p>
+          <p className="mt-0.5 text-base font-extrabold text-slate-200">{t('cfo.closedMonth')}</p>
         )}
         <p className="mt-0.5 text-[10px] text-slate-300">
-          Quỹ chi khả dụng còn lại:{' '}
+          {t('cfo.remainingPool')}{' '}
           <strong className="text-white">
-            {formatVnd(insight.discretionaryPoolRemaining, { hidden: hideBalance })}
+            {formatMoney(insight.discretionaryPoolRemaining, { hidden: hideBalance })}
           </strong>
         </p>
       </div>
@@ -52,23 +58,22 @@ export function CfoInsightsCard({ insight, hideBalance }: CfoInsightsCardProps) 
       {/* Burn Rate & Projection */}
       <div className="mt-2.5 grid grid-cols-2 gap-2">
         <div className="rounded-2xl bg-white/5 px-3 py-2 ring-1 ring-white/10">
-          <p className="text-[10px] font-semibold text-slate-300">Nhịp chi TB/ngày</p>
+          <p className="text-[10px] font-semibold text-slate-300">{t('cfo.dailyBurnRate')}</p>
           <p className="mt-0.5 truncate text-xs font-bold text-white">
-            {formatVnd(insight.dailyBurnRate, { hidden: hideBalance })}
+            {formatMoney(insight.dailyBurnRate, { hidden: hideBalance })}
           </p>
         </div>
         <div className="rounded-2xl bg-white/5 px-3 py-2 ring-1 ring-white/10">
-          <p className="text-[10px] font-semibold text-slate-300">Dự báo cuối tháng</p>
+          <p className="text-[10px] font-semibold text-slate-300">{t('cfo.projectedEndMonth')}</p>
           <p
             className={`mt-0.5 truncate text-xs font-bold ${
               insight.projectedMonthEndNet >= 0 ? 'text-emerald-300' : 'text-rose-300'
             }`}
           >
-            {hideBalance
-              ? '****** đ'
-              : formatVnd(insight.projectedMonthEndNet, {
-                  showPlus: insight.projectedMonthEndNet > 0,
-                })}
+            {formatMoney(insight.projectedMonthEndNet, {
+              showPlus: insight.projectedMonthEndNet > 0,
+              hidden: hideBalance,
+            })}
           </p>
         </div>
       </div>

@@ -10,8 +10,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatNumberInputDots, formatVnd, getTodayIsoDate } from '../../domain/formatters';
+import { getTodayIsoDate } from '../../domain/formatters';
 import type { DebtRepaymentRecord, DebtType, DebtView } from '../../domain/types';
+import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 
 type DebtFilter = 'OPEN' | 'LEND' | 'BORROW' | 'SETTLED';
@@ -26,6 +27,8 @@ export function DebtsSection() {
   const recordDebtRepayment = useAppStore((s) => s.recordDebtRepayment);
   const removeDebt = useAppStore((s) => s.removeDebt);
   const getDebtRepayments = useAppStore((s) => s.getDebtRepayments);
+
+  const { t, currencySpec, formatMoney, localizeAccountName } = useI18n();
 
   const [filter, setFilter] = useState<DebtFilter>('OPEN');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -71,7 +74,9 @@ export function DebtsSection() {
     setFormError(null);
     setDebtType('LEND');
     setPersonName('');
-    setAmountText('500000');
+    setAmountText(
+      String(currencySpec.code === 'VND' ? 500_000 : currencySpec.tierLargeThreshold * 2)
+    );
     setAccountId(accounts[0]?.id ?? 'acc_cash');
     setDueDate('');
     setNote('');
@@ -82,7 +87,7 @@ export function DebtsSection() {
     setFormError(null);
     const parsed = Number(amountText.replace(/\D/g, ''));
     if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-      setFormError('Vui lòng nhập số tiền lớn hơn 0 đ');
+      setFormError(t('quickAdd.errAmount'));
       return;
     }
     try {
@@ -98,11 +103,11 @@ export function DebtsSection() {
       setCreateOpen(false);
       setFeedback(
         debtType === 'LEND'
-          ? `Đã ghi nhận khoản cho "${personName.trim()}" vay ${formatVnd(parsed)}.`
-          : `Đã ghi nhận khoản vay từ "${personName.trim()}" ${formatVnd(parsed)}.`
+          ? t('debts.createdLendToast', { name: personName.trim(), amount: formatMoney(parsed) })
+          : t('debts.createdBorrowToast', { name: personName.trim(), amount: formatMoney(parsed) })
       );
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Không thể tạo khoản công nợ');
+      setFormError(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -119,7 +124,7 @@ export function DebtsSection() {
     setRepayError(null);
     const amt = Number(repayAmountText.replace(/\D/g, ''));
     if (!Number.isSafeInteger(amt) || amt <= 0) {
-      setRepayError('Vui lòng nhập số tiền thu/trả lớn hơn 0 đ');
+      setRepayError(t('quickAdd.errAmount'));
       return;
     }
     try {
@@ -132,16 +137,16 @@ export function DebtsSection() {
       });
       setRepayTarget(null);
       if (res.justSettled) {
-        setFeedback(
-          `🎉 Đã tất toán xong khoản công nợ với "${res.debt.personName}"! Thưởng +15 XP & +20 Xu Công Ty!`
-        );
+        setFeedback(t('debts.settledToast', { name: res.debt.personName }));
       } else {
         setFeedback(
-          `${res.debt.type === 'LEND' ? 'Đã thu' : 'Đã trả'} ${formatVnd(amt)}. Còn lại ${formatVnd(res.debt.remainingAmount)}.`
+          res.debt.type === 'LEND'
+            ? t('debts.repaidCollectToast', { name: res.debt.personName, amount: formatMoney(amt) })
+            : t('debts.repaidPayToast', { name: res.debt.personName, amount: formatMoney(amt) })
         );
       }
     } catch (err) {
-      setRepayError(err instanceof Error ? err.message : 'Không thể cập nhật thu/trả nợ');
+      setRepayError(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
     }
   };
 
@@ -158,7 +163,7 @@ export function DebtsSection() {
     }
     setConfirmDeleteId(null);
     await removeDebt(id);
-    setFeedback('Đã xóa khoản công nợ và khôi phục số dư ví.');
+    setFeedback(t('debts.deletedToast'));
   };
 
   return (
@@ -168,41 +173,40 @@ export function DebtsSection() {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-transfer" />
-            <h3 className="text-sm font-bold text-slate-900">Sổ Công Nợ (Cho vay / Đi vay)</h3>
+            <h3 className="text-sm font-bold text-slate-900">{t('debts.sectionTitle')}</h3>
           </div>
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm active:scale-95"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm active:scale-95"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Ghi công nợ</span>
+            <span>{t('debts.addBtn')}</span>
           </button>
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-2">
           <div className="rounded-2xl bg-emerald-50/80 p-2.5 ring-1 ring-emerald-200/80">
-            <p className="text-[10px] font-semibold text-emerald-700">Phải thu</p>
+            <p className="text-[10px] font-semibold text-emerald-700">{t('hud.receivable')}</p>
             <p className="mt-0.5 truncate text-xs font-extrabold text-income">
-              {hideBalance
-                ? '******'
-                : formatVnd(debtSummary.totalReceivable, {
-                    showPlus: debtSummary.totalReceivable > 0,
-                  })}
+              {formatMoney(debtSummary.totalReceivable, {
+                showPlus: debtSummary.totalReceivable > 0,
+                hidden: hideBalance,
+              })}
             </p>
           </div>
           <div className="rounded-2xl bg-rose-50/80 p-2.5 ring-1 ring-rose-200/80">
-            <p className="text-[10px] font-semibold text-rose-700">Phải trả</p>
+            <p className="text-[10px] font-semibold text-rose-700">{t('hud.payable')}</p>
             <p className="mt-0.5 truncate text-xs font-extrabold text-expense">
-              {hideBalance
-                ? '******'
-                : formatVnd(debtSummary.totalPayable > 0 ? -debtSummary.totalPayable : 0)}
+              {formatMoney(debtSummary.totalPayable > 0 ? -debtSummary.totalPayable : 0, {
+                hidden: hideBalance,
+              })}
             </p>
           </div>
           <div className="rounded-2xl bg-blue-50/80 p-2.5 ring-1 ring-blue-200/80">
-            <p className="text-[10px] font-semibold text-blue-700">Tài sản ròng</p>
+            <p className="text-[10px] font-semibold text-blue-700">{t('debts.netWorth')}</p>
             <p className="mt-0.5 truncate text-xs font-extrabold text-transfer">
-              {hideBalance ? '******' : formatVnd(netWorth)}
+              {formatMoney(netWorth, { hidden: hideBalance })}
             </p>
           </div>
         </div>
@@ -211,7 +215,7 @@ export function DebtsSection() {
       {feedback && (
         <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-income ring-1 ring-emerald-200">
           <span>{feedback}</span>
-          <button type="button" onClick={() => setFeedback(null)} aria-label="Đóng thông báo">
+          <button type="button" onClick={() => setFeedback(null)} aria-label={t('app.close')}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -221,10 +225,10 @@ export function DebtsSection() {
       <div className="flex gap-1.5 overflow-x-auto pb-0.5">
         {(
           [
-            { id: 'OPEN', label: 'Đang mở' },
-            { id: 'LEND', label: 'Cho vay' },
-            { id: 'BORROW', label: 'Đi vay' },
-            { id: 'SETTLED', label: 'Đã tất toán' },
+            { id: 'OPEN', label: t('debts.openFilter') },
+            { id: 'LEND', label: t('debts.lendFilter') },
+            { id: 'BORROW', label: t('debts.borrowFilter') },
+            { id: 'SETTLED', label: t('debts.settledBadge') },
           ] as const
         ).map((tab) => (
           <button
@@ -245,10 +249,10 @@ export function DebtsSection() {
       {/* Debt Cards */}
       {filteredDebts.length === 0 ? (
         <div className="rounded-3xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200/80">
-          <p className="text-xs font-bold text-slate-700">Không có khoản công nợ nào ở mục này</p>
-          <p className="mt-1 text-[11px] text-slate-400">
-            Ghi lại khoản cho mượn hoặc vay để theo dõi số dư ví thật mà không sai số Thu/Chi.
+          <p className="text-xs font-bold text-slate-700">
+            {filter === 'SETTLED' ? t('debts.emptySettled') : t('debts.emptyActive')}
           </p>
+          <p className="mt-1 text-[11px] text-slate-400">{t('debts.emptyHint')}</p>
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -280,26 +284,31 @@ export function DebtsSection() {
                               : 'bg-rose-50 text-expense'
                           }`}
                         >
-                          {isLend ? 'Cho vay' : 'Đi vay'}
+                          {isLend ? t('debts.lendFilter') : t('debts.borrowFilter')}
                         </span>
                         {debt.isOverdue && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                             <AlertCircle className="h-2.5 w-2.5" />
-                            <span>Quá hạn</span>
+                            <span>{t('debts.overdueBadge')}</span>
                           </span>
                         )}
                         {debt.isSettled && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                             <CheckCircle2 className="h-2.5 w-2.5" />
-                            <span>Đã tất toán</span>
+                            <span>{t('debts.settledBadge')}</span>
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Ví: <strong className="text-slate-700">{debt.accountName}</strong>
+                        {t('debts.walletLabel')}:{' '}
+                        <strong className="text-slate-700">
+                          {localizeAccountName(debt.accountId, debt.accountName)}
+                        </strong>
                         {' • '}
-                        Ngày {debt.openedDate.split('-').reverse().join('/')}
-                        {debt.dueDate ? ` • Hẹn ${debt.dueDate.split('-').reverse().join('/')}` : ''}
+                        {debt.openedDate.split('-').reverse().join('/')}
+                        {debt.dueDate
+                          ? ` • ${t('debts.dueDate')}: ${debt.dueDate.split('-').reverse().join('/')}`
+                          : ''}
                       </p>
                       {debt.note && (
                         <p className="mt-0.5 truncate text-[11px] italic text-slate-400">
@@ -321,13 +330,14 @@ export function DebtsSection() {
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[11px] font-semibold text-slate-600">
                     <span>
-                      Còn lại:{' '}
+                      {t('debts.remaining')}:{' '}
                       <strong className={isLend ? 'text-income' : 'text-expense'}>
-                        {hideBalance ? '****** đ' : formatVnd(debt.remainingAmount)}
+                        {formatMoney(debt.remainingAmount, { hidden: hideBalance })}
                       </strong>
                     </span>
                     <span>
-                      Gốc: {hideBalance ? '****** đ' : formatVnd(debt.principalAmount)}
+                      {t('debts.principal')}:{' '}
+                      {formatMoney(debt.principalAmount, { hidden: hideBalance })}
                     </span>
                   </div>
                 </div>
@@ -348,7 +358,7 @@ export function DebtsSection() {
                       ) : (
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       )}
-                      <span>{isLend ? 'Thu nợ' : 'Trả nợ'}</span>
+                      <span>{isLend ? t('debts.collectBtn') : t('debts.repayBtn')}</span>
                     </button>
                   )}
 
@@ -358,20 +368,24 @@ export function DebtsSection() {
                     className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 active:scale-95"
                   >
                     <History className="h-3.5 w-3.5" />
-                    <span>Lịch sử</span>
+                    <span>{t('debts.historyBtn')}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => void handleDelete(debt.id)}
-                    aria-label="Xóa khoản công nợ"
+                    aria-label={t('app.delete')}
                     className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold ring-1 active:scale-95 ${
                       confirmDeleteId === debt.id
                         ? 'bg-expense text-white ring-expense'
                         : 'bg-white text-rose-500 ring-slate-200'
                     }`}
                   >
-                    {confirmDeleteId === debt.id ? 'Xác nhận' : <Trash2 className="h-3.5 w-3.5" />}
+                    {confirmDeleteId === debt.id ? (
+                      t('app.confirm')
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -385,14 +399,18 @@ export function DebtsSection() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setCreateOpen(false)}
             className="absolute inset-0 bg-slate-900/45"
           />
           <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl">
             <div className="flex items-center justify-between">
-              <h4 className="text-sm font-bold text-slate-900">Ghi khoản công nợ mới</h4>
-              <button type="button" onClick={() => setCreateOpen(false)} className="rounded-full p-1 text-slate-400">
+              <h4 className="text-sm font-bold text-slate-900">{t('debts.addBtn')}</h4>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-full p-1 text-slate-400"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -406,7 +424,7 @@ export function DebtsSection() {
                     debtType === 'LEND' ? 'bg-income text-white shadow-sm' : 'text-slate-600'
                   }`}
                 >
-                  Cho vay (Phải thu)
+                  {t('debts.typeLend')}
                 </button>
                 <button
                   type="button"
@@ -415,24 +433,25 @@ export function DebtsSection() {
                     debtType === 'BORROW' ? 'bg-expense text-white shadow-sm' : 'text-slate-600'
                   }`}
                 >
-                  Đi vay (Phải trả)
+                  {t('debts.typeBorrow')}
                 </button>
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Tên người liên quan</label>
                 <input
                   type="text"
                   value={personName}
                   onChange={(e) => setPersonName(e.target.value)}
-                  placeholder="VD: Bạn Tuấn, Chị Lan..."
+                  placeholder={t('debts.personPlaceholder')}
                   maxLength={50}
                   className="mt-1 w-full rounded-2xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 ring-1 ring-slate-200"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-500">Số tiền (VNĐ)</label>
+                <label className="text-[11px] font-semibold text-slate-500">
+                  {t('debts.amountPlaceholder')} ({currencySpec.symbol})
+                </label>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -441,21 +460,16 @@ export function DebtsSection() {
                   className="mt-1 w-full rounded-2xl bg-slate-50 px-3 py-2 text-sm font-bold text-slate-900 ring-1 ring-slate-200"
                 />
                 <p className="mt-0.5 text-[11px] font-semibold text-transfer">
-                  {amountText ? `${formatNumberInputDots(Number(amountText))} đ` : '0 đ'}
+                  {formatMoney(amountText ? Number(amountText) : 0)}
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {[
-                    { label: '+100k', val: 100_000 },
-                    { label: '+500k', val: 500_000 },
-                    { label: '+1tr', val: 1_000_000 },
-                    { label: '+5tr', val: 5_000_000 },
-                  ].map((chip) => (
+                  {currencySpec.quickChips.map((chip) => (
                     <button
                       key={chip.label}
                       type="button"
                       onClick={() => {
                         const cur = Number(amountText.replace(/\D/g, '') || '0');
-                        setAmountText(String(cur + chip.val));
+                        setAmountText(String(cur + chip.amount));
                       }}
                       className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200"
                     >
@@ -467,7 +481,9 @@ export function DebtsSection() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-500">Ví giao dịch</label>
+                  <label className="text-[11px] font-semibold text-slate-500">
+                    {t('debts.walletLabel')}
+                  </label>
                   <select
                     value={accountId}
                     onChange={(e) => setAccountId(e.target.value)}
@@ -475,13 +491,15 @@ export function DebtsSection() {
                   >
                     {accounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.name}
+                        {localizeAccountName(acc.id, acc.name)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-500">Hạn trả (tùy chọn)</label>
+                  <label className="text-[11px] font-semibold text-slate-500">
+                    {t('debts.dueOptional')}
+                  </label>
                   <input
                     type="date"
                     value={dueDate}
@@ -495,14 +513,12 @@ export function DebtsSection() {
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Ghi chú (VD: Ứng tiền ăn trưa...)"
+                placeholder={t('debts.notePlaceholder')}
                 maxLength={100}
                 className="w-full rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 ring-1 ring-slate-200"
               />
 
-              <p className="text-[10px] text-slate-400">
-                Số dư ví cập nhật tự động nhưng không tính gộp vào Thu/Chi tiêu dùng hàng tháng.
-              </p>
+              <p className="text-[10px] text-slate-400">{t('debts.autoBalanceHint')}</p>
 
               {formError && <p className="text-xs font-medium text-expense">{formError}</p>}
 
@@ -511,7 +527,7 @@ export function DebtsSection() {
                 onClick={() => void handleCreateDebt()}
                 className="w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
               >
-                Lưu khoản công nợ
+                {t('debts.saveDebtBtn')}
               </button>
             </div>
           </div>
@@ -523,26 +539,29 @@ export function DebtsSection() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setRepayTarget(null)}
             className="absolute inset-0 bg-slate-900/45"
           />
           <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
-                {repayTarget.type === 'LEND'
-                  ? `Thu nợ từ ${repayTarget.personName}`
-                  : `Trả nợ cho ${repayTarget.personName}`}
+                {repayTarget.type === 'LEND' ? t('debts.collectBtn') : t('debts.repayBtn')} —{' '}
+                {repayTarget.personName}
               </h4>
-              <button type="button" onClick={() => setRepayTarget(null)} className="rounded-full p-1 text-slate-400">
+              <button
+                type="button"
+                onClick={() => setRepayTarget(null)}
+                className="rounded-full p-1 text-slate-400"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <p className="mt-1 text-xs text-slate-500">
-              Còn lại:{' '}
+              {t('debts.remaining')}:{' '}
               <strong className="text-slate-900">
-                {hideBalance ? '****** đ' : formatVnd(repayTarget.remainingAmount)}
+                {formatMoney(repayTarget.remainingAmount, { hidden: hideBalance })}
               </strong>
             </p>
 
@@ -569,7 +588,7 @@ export function DebtsSection() {
                   onClick={() => setRepayAmountText(String(repayTarget.remainingAmount))}
                   className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-income ring-1 ring-emerald-200"
                 >
-                  Tất toán 100%
+                  {t('debts.settle100Btn')}
                 </button>
               </div>
 
@@ -580,7 +599,7 @@ export function DebtsSection() {
               >
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    Ví: {acc.name}
+                    {t('debts.walletLabel')}: {localizeAccountName(acc.id, acc.name)}
                   </option>
                 ))}
               </select>
@@ -589,7 +608,7 @@ export function DebtsSection() {
                 type="text"
                 value={repayNote}
                 onChange={(e) => setRepayNote(e.target.value)}
-                placeholder="Ghi chú lần thu/trả (tùy chọn)..."
+                placeholder={t('debts.notePlaceholder')}
                 maxLength={80}
                 className="w-full rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 ring-1 ring-slate-200"
               />
@@ -601,7 +620,9 @@ export function DebtsSection() {
                 onClick={() => void handleConfirmRepay()}
                 className="w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
               >
-                {repayTarget.type === 'LEND' ? 'Xác nhận Thu nợ' : 'Xác nhận Trả nợ'}
+                {repayTarget.type === 'LEND'
+                  ? t('debts.confirmCollect')
+                  : t('debts.confirmRepay')}
               </button>
             </div>
           </div>
@@ -613,16 +634,20 @@ export function DebtsSection() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={t('app.close')}
             onClick={() => setHistoryTarget(null)}
             className="absolute inset-0 bg-slate-900/45"
           />
           <div className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">
-                Lịch sử thu/trả — {historyTarget.personName}
+                {t('debts.historyTitle', { name: historyTarget.personName })}
               </h4>
-              <button type="button" onClick={() => setHistoryTarget(null)} className="rounded-full p-1 text-slate-400">
+              <button
+                type="button"
+                onClick={() => setHistoryTarget(null)}
+                className="rounded-full p-1 text-slate-400"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -630,7 +655,7 @@ export function DebtsSection() {
             <div className="mt-3 max-h-60 space-y-2 overflow-y-auto">
               {repaymentLogs.length === 0 ? (
                 <p className="py-4 text-center text-xs text-slate-400">
-                  Chưa có lần thu/trả nào được ghi nhận.
+                  {t('debts.emptyRepayments')}
                 </p>
               ) : (
                 repaymentLogs.map((log) => (
@@ -640,12 +665,13 @@ export function DebtsSection() {
                   >
                     <div>
                       <p className="text-xs font-bold text-slate-900">
-                        {log.repayDate.split('-').reverse().join('/')} • {log.accountName}
+                        {log.repayDate.split('-').reverse().join('/')} •{' '}
+                        {localizeAccountName(log.accountId, log.accountName)}
                       </p>
                       {log.note && <p className="text-[11px] text-slate-500">{log.note}</p>}
                     </div>
                     <span className="text-xs font-extrabold text-income">
-                      {hideBalance ? '******' : formatVnd(log.amount)}
+                      {formatMoney(log.amount, { hidden: hideBalance })}
                     </span>
                   </div>
                 ))

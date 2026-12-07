@@ -1,4 +1,4 @@
-import { formatVnd } from './formatters';
+import { formatActiveMoney, getActiveCurrencySpec, t } from '../i18n';
 import type {
   AnimationTier,
   CarryVisual,
@@ -8,8 +8,9 @@ import type {
 } from './types';
 
 export function getAnimationTier(amount: number): AnimationTier {
-  if (amount < 100_000) return 'SMALL';
-  if (amount < 1_000_000) return 'MEDIUM';
+  const spec = getActiveCurrencySpec();
+  if (amount < spec.tierMediumThreshold) return 'SMALL';
+  if (amount < spec.tierLargeThreshold) return 'MEDIUM';
   return 'LARGE';
 }
 
@@ -47,11 +48,14 @@ export function mapTransactionToOfficeJob(tx: TransactionRecord): OfficeJobEvent
 
   let floatingText: OfficeJobEvent['floatingText'];
   if (tx.type === 'INCOME') {
-    floatingText = { text: formatVnd(tx.amount, { showPlus: true }), tone: 'INCOME' };
+    floatingText = { text: formatActiveMoney(tx.amount, { showPlus: true }), tone: 'INCOME' };
   } else if (tx.type === 'EXPENSE') {
-    floatingText = { text: formatVnd(-tx.amount), tone: 'EXPENSE' };
+    floatingText = { text: formatActiveMoney(-tx.amount), tone: 'EXPENSE' };
   } else {
-    floatingText = { text: `Chuyển nội bộ ${formatVnd(tx.amount)}`, tone: 'TRANSFER' };
+    floatingText = {
+      text: t('sim.transferFloating', { amount: formatActiveMoney(tx.amount) }),
+      tone: 'TRANSFER',
+    };
   }
 
   return {

@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
 import { getIsoWeekInfo, getTodayIsoDate, isValidIsoDate } from './formatters';
 import type { QuestFrequency, QuestItemView, RewardOutcome } from './types';
@@ -162,6 +163,8 @@ export class QuestService {
 
       return {
         ...def,
+        title: t(`quest.${def.key}.title` as TranslationKey),
+        description: t(`quest.${def.key}.desc` as TranslationKey),
         periodKey,
         progress,
         completed,

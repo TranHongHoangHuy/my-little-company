@@ -1,3 +1,6 @@
+export { formatMoney, formatNumberWithSep } from '../i18n/currency';
+export { formatActiveMoney } from '../i18n';
+
 export function removeVietnameseTones(input: string): string {
   return input
     .normalize('NFD')
