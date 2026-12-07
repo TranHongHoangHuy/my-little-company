@@ -603,6 +603,15 @@ export const vi = {
   'company.errCannotDeleteLast': 'Không thể xóa công ty duy nhất',
   'company.restoreTargetNotice': 'Đang khôi phục vào công ty: {{name}}',
   'company.isolationHint': 'Mỗi công ty có sổ thu chi, ví, tiền tệ và văn phòng 3D tách biệt hoàn toàn.',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': 'Chất lượng đồ họa 3D',
+  'settings.graphics.LOW.title': 'Tiết kiệm pin (24 FPS)',
+  'settings.graphics.LOW.desc': 'Mát máy, tiết kiệm pin tối đa, giữ bóng tiếp xúc nhẹ.',
+  'settings.graphics.BALANCED.title': 'Cân bằng (Khuyên dùng)',
+  'settings.graphics.BALANCED.desc': '60 FPS mượt mà, ánh sáng studio PBR và texture sắc nét.',
+  'settings.graphics.HIGH.title': 'Cao (Đổ bóng thật)',
+  'settings.graphics.HIGH.desc': 'Độ nét tối đa kèm đổ bóng động theo góc nắng.',
 } as const;
 
 export type TranslationKey = keyof typeof vi;

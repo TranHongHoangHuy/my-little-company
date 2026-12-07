@@ -1,6 +1,7 @@
 import { DEFAULT_COMPANY_DB_NAME } from '../db/database';
 import { isValidLanguageCode, type LanguageCode } from '../i18n';
 import { removeVietnameseTones } from './formatters';
+import type { GraphicsQuality } from './types';
 
 export const MAX_COMPANIES = 5;
 export const DEFAULT_COMPANY_ID = 'default';
@@ -32,6 +33,7 @@ export interface GlobalAppPreferences {
   sfxEnabled?: boolean;
   bgmEnabled?: boolean;
   batterySaver?: boolean;
+  graphicsQuality?: GraphicsQuality;
   pinHash?: string | null;
   pinSalt?: string | null;
   pinLength?: number | null;
@@ -187,6 +189,13 @@ export class CompanyRegistryStorage {
       if (typeof parsed.sfxEnabled === 'boolean') out.sfxEnabled = parsed.sfxEnabled;
       if (typeof parsed.bgmEnabled === 'boolean') out.bgmEnabled = parsed.bgmEnabled;
       if (typeof parsed.batterySaver === 'boolean') out.batterySaver = parsed.batterySaver;
+      if (
+        parsed.graphicsQuality === 'LOW' ||
+        parsed.graphicsQuality === 'BALANCED' ||
+        parsed.graphicsQuality === 'HIGH'
+      ) {
+        out.graphicsQuality = parsed.graphicsQuality;
+      }
       if (parsed.pinHash === null || typeof parsed.pinHash === 'string') out.pinHash = parsed.pinHash;
       if (parsed.pinSalt === null || typeof parsed.pinSalt === 'string') out.pinSalt = parsed.pinSalt;
       if (parsed.pinLength === null || typeof parsed.pinLength === 'number') {

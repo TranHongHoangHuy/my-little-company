@@ -52,6 +52,7 @@ import type {
   DebtSummary,
   DebtType,
   DebtView,
+  GraphicsQuality,
   LightingMode,
   MonthlyBudgetItem,
   MonthlyReport,
@@ -138,6 +139,7 @@ export interface AppStoreState {
   setHistoryFilter: (filter: { accountId?: string | null; searchQuery?: string }) => Promise<void>;
   toggleHideBalance: () => Promise<void>;
   setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
+  setGraphicsQuality: (quality: GraphicsQuality) => Promise<void>;
   setLightingMode: (mode: LightingMode) => Promise<void>;
   cycleLightingMode: () => Promise<LightingMode>;
   setLanguage: (lang: LanguageCode) => Promise<void>;
@@ -312,6 +314,7 @@ const DEFAULT_SETTINGS_STATE: AppSettingsState = {
   sfxEnabled: true,
   bgmEnabled: true,
   batterySaver: false,
+  graphicsQuality: 'BALANCED',
   lightingMode: 'AUTO',
   language: 'vi',
   currency: 'VND',
@@ -328,10 +331,18 @@ const DEFAULT_MODIFIERS: OfficeModifiers = {
 
 async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<GlobalAppPreferences> {
   const rows = await driver.query<{ key: string; value: string }>(
-    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'pin_hash', 'pin_salt', 'pin_length')"
+    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'graphics_quality', 'pin_hash', 'pin_salt', 'pin_length')"
   );
   const map = new Map(rows.map((r) => [r.key, r.value]));
   const rawLang = map.get('language');
+  const rawQuality = map.get('graphics_quality');
+  const batterySaver = map.get('battery_saver') === 'true';
+  const graphicsQuality: GraphicsQuality =
+    rawQuality === 'LOW' || rawQuality === 'BALANCED' || rawQuality === 'HIGH'
+      ? rawQuality
+      : batterySaver
+        ? 'LOW'
+        : 'BALANCED';
   const pinHash = map.get('pin_hash') ?? null;
   const pinSalt = map.get('pin_salt') ?? null;
   const rawPinLen = map.get('pin_length');
@@ -340,7 +351,8 @@ async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<GlobalAppPr
     language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
     sfxEnabled: map.get('sfx_enabled') !== 'false',
     bgmEnabled: map.get('bgm_enabled') !== 'false',
-    batterySaver: map.get('battery_saver') === 'true',
+    batterySaver: graphicsQuality === 'LOW',
+    graphicsQuality,
     pinHash,
     pinSalt,
     pinLength: pinLength && Number.isFinite(pinLength) ? pinLength : null,
@@ -359,8 +371,12 @@ async function applyGlobalPrefsToDb(
   if (typeof prefs.bgmEnabled === 'boolean') {
     entries.push(['bgm_enabled', prefs.bgmEnabled ? 'true' : 'false']);
   }
-  if (typeof prefs.batterySaver === 'boolean') {
+  if (prefs.graphicsQuality) {
+    entries.push(['graphics_quality', prefs.graphicsQuality]);
+    entries.push(['battery_saver', prefs.graphicsQuality === 'LOW' ? 'true' : 'false']);
+  } else if (typeof prefs.batterySaver === 'boolean') {
     entries.push(['battery_saver', prefs.batterySaver ? 'true' : 'false']);
+    entries.push(['graphics_quality', prefs.batterySaver ? 'LOW' : 'BALANCED']);
   }
 
   for (const [key, val] of entries) {
@@ -793,13 +809,20 @@ export function createAppStore() {
         await svc.settings.setSetting(key, enabled ? 'true' : 'false');
         if (key === 'sfx_enabled') mergeGlobalPrefs({ sfxEnabled: enabled });
         else if (key === 'bgm_enabled') mergeGlobalPrefs({ bgmEnabled: enabled });
-        else if (key === 'battery_saver') mergeGlobalPrefs({ batterySaver: enabled });
+        else if (key === 'battery_saver') {
+          const syncedQuality: GraphicsQuality = enabled ? 'LOW' : 'BALANCED';
+          await svc.settings.setSetting('graphics_quality', syncedQuality);
+          mergeGlobalPrefs({ batterySaver: enabled, graphicsQuality: syncedQuality });
+        }
         set((state) => {
           const next = { ...state.settings };
           if (key === 'hide_balance') next.hideBalance = enabled;
           else if (key === 'sfx_enabled') next.sfxEnabled = enabled;
           else if (key === 'bgm_enabled') next.bgmEnabled = enabled;
-          else if (key === 'battery_saver') next.batterySaver = enabled;
+          else if (key === 'battery_saver') {
+            next.batterySaver = enabled;
+            next.graphicsQuality = enabled ? 'LOW' : 'BALANCED';
+          }
 
           soundManager.setPreferences({
             sfxEnabled: next.sfxEnabled,
@@ -807,6 +830,22 @@ export function createAppStore() {
           });
           return { settings: next };
         });
+      },
+
+      setGraphicsQuality: async (quality) => {
+        const svc = requireServices();
+        const isLow = quality === 'LOW';
+        await svc.settings.setSetting('graphics_quality', quality);
+        await svc.settings.setSetting('battery_saver', isLow ? 'true' : 'false');
+        mergeGlobalPrefs({ graphicsQuality: quality, batterySaver: isLow });
+        soundManager.playTap();
+        set((state) => ({
+          settings: {
+            ...state.settings,
+            graphicsQuality: quality,
+            batterySaver: isLow,
+          },
+        }));
       },
 
       setLightingMode: async (mode) => {

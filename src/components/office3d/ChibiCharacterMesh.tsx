@@ -10,21 +10,57 @@ interface ChibiCharacterMeshProps {
   uniformExec?: boolean;
   customAccessory?: StaffAccessory | null;
   selected?: boolean;
+  softShadowTex?: THREE.CanvasTexture | null;
+  castShadow?: boolean;
   onSelect?: (staffId: string) => void;
 }
 
 const CASH_INDICES = [0, 1, 2, 3, 4, 5];
+
+/**
+ * Interpolates between two yaw angles along the shortest circular arc [-PI, PI].
+ */
+export function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = (target - current) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  const clamped = Math.min(1, Math.max(0, alpha));
+  return current + diff * clamped;
+}
+
+/**
+ * Computes vertical eye scale for a natural periodic blink cycle.
+ */
+export function computeBlinkScale(elapsedSec: number, seedOffset = 0): number {
+  const interval = 4.1 + (Math.abs(seedOffset) % 1.9);
+  const t = ((elapsedSec + Math.abs(seedOffset) * 0.73) % interval + interval) % interval;
+  const blinkDuration = 0.13;
+  if (t > blinkDuration) return 1;
+  const wave = Math.sin((t / blinkDuration) * Math.PI);
+  return 1 - wave * 0.88;
+}
+
+function hashAgentSeed(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) % 997;
+  }
+  return hash / 100;
+}
 
 export function ChibiCharacterMesh({
   agent,
   uniformExec = false,
   customAccessory = null,
   selected = false,
+  softShadowTex = null,
+  castShadow = false,
   onSelect,
 }: ChibiCharacterMeshProps) {
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
+  const eyesGroupRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
   const leftLegRef = useRef<THREE.Group>(null);
@@ -36,12 +72,24 @@ export function ChibiCharacterMesh({
   const suitcaseRef = useRef<THREE.Group>(null);
   const ringRef = useRef<THREE.Mesh>(null);
 
-  useFrame(() => {
+  const currentYawRef = useRef(agent.rotationY);
+  const blinkElapsedRef = useRef(0);
+  const blinkSeed = hashAgentSeed(agent.profile.id);
+
+  useFrame((_, rawDt) => {
     const root = rootRef.current;
     if (!root) return;
 
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    blinkElapsedRef.current += dt;
+    currentYawRef.current = lerpAngle(
+      currentYawRef.current,
+      agent.rotationY,
+      1 - Math.exp(-14 * dt)
+    );
+
     root.position.set(agent.x, 0.05, agent.z);
-    root.rotation.y = agent.rotationY;
+    root.rotation.y = currentYawRef.current;
 
     const pose = sampleCharacterPose(agent.animState, agent.animPhase, agent.carryStacks);
 
@@ -53,6 +101,9 @@ export function ChibiCharacterMesh({
     if (headRef.current) {
       headRef.current.rotation.x = pose.headPitch;
       headRef.current.rotation.y = pose.headYaw;
+    }
+    if (eyesGroupRef.current) {
+      eyesGroupRef.current.scale.y = computeBlinkScale(blinkElapsedRef.current, blinkSeed);
     }
     if (leftArmRef.current) {
       leftArmRef.current.rotation.x = pose.leftArmX;
@@ -132,29 +183,41 @@ export function ChibiCharacterMesh({
       )}
 
       {/* Soft Ground Contact Shadow */}
-      <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.32, 16]} />
-        <meshBasicMaterial color="#0F172A" transparent opacity={0.18} />
-      </mesh>
+      {softShadowTex ? (
+        <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={1}>
+          <planeGeometry args={[0.74, 0.74]} />
+          <meshBasicMaterial
+            map={softShadowTex}
+            transparent
+            opacity={0.48}
+            depthWrite={false}
+          />
+        </mesh>
+      ) : (
+        <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.32, 16]} />
+          <meshBasicMaterial color="#0F172A" transparent opacity={0.18} />
+        </mesh>
+      )}
 
       <group ref={bodyRef}>
         {/* Legs */}
         <group ref={leftLegRef} position={[-0.1, 0.34, 0]}>
-          <mesh position={[0, -0.15, 0]}>
+          <mesh position={[0, -0.15, 0]} castShadow={castShadow}>
             <capsuleGeometry args={[0.065, 0.14, 4, 8]} />
             <meshStandardMaterial color={profile.isFemale ? '#FDE2C8' : bottomColor} />
           </mesh>
-          <mesh position={[0, -0.29, 0.03]}>
+          <mesh position={[0, -0.29, 0.03]} castShadow={castShadow}>
             <boxGeometry args={[0.11, 0.07, 0.17]} />
             <meshStandardMaterial color="#3F2E26" />
           </mesh>
         </group>
         <group ref={rightLegRef} position={[0.1, 0.34, 0]}>
-          <mesh position={[0, -0.15, 0]}>
+          <mesh position={[0, -0.15, 0]} castShadow={castShadow}>
             <capsuleGeometry args={[0.065, 0.14, 4, 8]} />
             <meshStandardMaterial color={profile.isFemale ? '#FDE2C8' : bottomColor} />
           </mesh>
-          <mesh position={[0, -0.29, 0.03]}>
+          <mesh position={[0, -0.29, 0.03]} castShadow={castShadow}>
             <boxGeometry args={[0.11, 0.07, 0.17]} />
             <meshStandardMaterial color="#3F2E26" />
           </mesh>
@@ -174,7 +237,7 @@ export function ChibiCharacterMesh({
         )}
 
         {/* Blazer / Vest Torso */}
-        <mesh position={[0, 0.6, 0]}>
+        <mesh position={[0, 0.6, 0]} castShadow={castShadow}>
           <capsuleGeometry args={[0.185, 0.2, 6, 12]} />
           <meshStandardMaterial color={vestColor} roughness={0.68} />
         </mesh>
@@ -287,38 +350,40 @@ export function ChibiCharacterMesh({
         {/* Chibi Oversized Head */}
         <group ref={headRef} position={[0, 1.07, 0]}>
           {/* Face Sphere */}
-          <mesh>
-            <sphereGeometry args={[0.28, 16, 16]} />
+          <mesh castShadow={castShadow}>
+            <sphereGeometry args={[0.28, 24, 20]} />
             <meshStandardMaterial color="#FDE2C8" roughness={0.75} />
           </mesh>
 
           {/* Chibi Side Ears */}
           <mesh position={[-0.27, -0.02, 0]}>
-            <sphereGeometry args={[0.06, 8, 8]} />
+            <sphereGeometry args={[0.06, 10, 10]} />
             <meshStandardMaterial color="#FCD5B5" roughness={0.75} />
           </mesh>
           <mesh position={[0.27, -0.02, 0]}>
-            <sphereGeometry args={[0.06, 8, 8]} />
+            <sphereGeometry args={[0.06, 10, 10]} />
             <meshStandardMaterial color="#FCD5B5" roughness={0.75} />
           </mesh>
 
-          {/* Eyes + Specular Dots */}
-          <mesh position={[-0.095, -0.01, 0.25]}>
-            <sphereGeometry args={[0.038, 8, 8]} />
-            <meshStandardMaterial color="#1E1B18" roughness={0.2} />
-          </mesh>
-          <mesh position={[0.095, -0.01, 0.25]}>
-            <sphereGeometry args={[0.038, 8, 8]} />
-            <meshStandardMaterial color="#1E1B18" roughness={0.2} />
-          </mesh>
-          <mesh position={[-0.084, 0.006, 0.28]}>
-            <sphereGeometry args={[0.013, 6, 6]} />
-            <meshBasicMaterial color="#FFFFFF" />
-          </mesh>
-          <mesh position={[0.106, 0.006, 0.28]}>
-            <sphereGeometry args={[0.013, 6, 6]} />
-            <meshBasicMaterial color="#FFFFFF" />
-          </mesh>
+          {/* Eyes + Specular Dots (animated blink group) */}
+          <group ref={eyesGroupRef} position={[0, -0.01, 0]}>
+            <mesh position={[-0.095, 0, 0.25]}>
+              <sphereGeometry args={[0.038, 10, 10]} />
+              <meshStandardMaterial color="#1E1B18" roughness={0.18} />
+            </mesh>
+            <mesh position={[0.095, 0, 0.25]}>
+              <sphereGeometry args={[0.038, 10, 10]} />
+              <meshStandardMaterial color="#1E1B18" roughness={0.18} />
+            </mesh>
+            <mesh position={[-0.084, 0.016, 0.28]}>
+              <sphereGeometry args={[0.013, 6, 6]} />
+              <meshBasicMaterial color="#FFFFFF" />
+            </mesh>
+            <mesh position={[0.106, 0.016, 0.28]}>
+              <sphereGeometry args={[0.013, 6, 6]} />
+              <meshBasicMaterial color="#FFFFFF" />
+            </mesh>
+          </group>
 
           {/* Expressive Eyebrows & Smile */}
           <mesh position={[-0.095, 0.06, 0.255]} rotation={[0, 0, 0.08]}>

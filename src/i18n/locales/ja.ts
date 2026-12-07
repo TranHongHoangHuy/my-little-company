@@ -605,4 +605,13 @@ export const ja: Record<TranslationKey, string> = {
   'company.errCannotDeleteLast': '最後の会社は削除できません',
   'company.restoreTargetNotice': '復元先の会社: {{name}}',
   'company.isolationHint': '各会社は口座、帳簿、通貨、3Dオフィスを完全に分離して管理します。',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': '3Dグラフィック品質',
+  'settings.graphics.LOW.title': '省電力モード (24 FPS)',
+  'settings.graphics.LOW.desc': 'バッテリー持ち優先・軽量な接地影を維持します。',
+  'settings.graphics.BALANCED.title': 'バランス (推奨)',
+  'settings.graphics.BALANCED.desc': '滑らかな60 FPS、PBRスタジオ照明と高精細テクスチャ。',
+  'settings.graphics.HIGH.title': '高画質 (リアル影)',
+  'settings.graphics.HIGH.desc': '最高解像度と太陽光のリアルタイムソフトシャドウ。',
 };

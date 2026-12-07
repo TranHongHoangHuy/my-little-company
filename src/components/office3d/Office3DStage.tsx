@@ -25,11 +25,15 @@ import { ChibiCharacterMesh } from './ChibiCharacterMesh';
 import { IsometricCameraRig, type CameraTargetState } from './IsometricCameraRig';
 import {
   getLightingModeLabel,
+  GRAPHICS_QUALITY_PRESETS,
   LIGHTING_PRESETS,
   resolveEffectiveLighting,
   type EffectiveLightingPreset,
+  type GraphicsQualitySpec,
 } from './lightingPresets';
 import { OfficeRoomsMesh } from './OfficeRoomsMesh';
+import { createStudioEnvironment } from './proceduralEnvironment';
+import { createSoftShadowTexture } from './proceduralTextures';
 import { StaffProfilePopover } from './StaffProfilePopover';
 
 interface Office3DStageProps {
@@ -102,15 +106,88 @@ function SparkleBurstsMesh({ bursts }: { bursts: SparkleBurst[] }) {
   );
 }
 
+function AmbientDustMotes({
+  count,
+  lightingPreset,
+  halfWidth,
+  halfDepth,
+}: {
+  count: number;
+  lightingPreset: EffectiveLightingPreset;
+  halfWidth: number;
+  halfDepth: number;
+}) {
+  const pointsRef = useRef<THREE.Points>(null);
+
+  const { positions, seeds } = useMemo(() => {
+    const pos = new Float32Array(Math.max(1, count) * 3);
+    const seedArr = new Float32Array(Math.max(1, count));
+    for (let i = 0; i < count; i += 1) {
+      const rx = ((i * 73 + 19) % 100) / 100 - 0.5;
+      const ry = ((i * 41 + 7) % 100) / 100;
+      const rz = ((i * 59 + 31) % 100) / 100 - 0.5;
+      pos[i * 3] = rx * halfWidth * 1.7;
+      pos[i * 3 + 1] = 0.6 + ry * 2.2;
+      pos[i * 3 + 2] = rz * halfDepth * 1.7;
+      seedArr[i] = i * 0.85;
+    }
+    return { positions: pos, seeds: seedArr };
+  }, [count, halfWidth, halfDepth]);
+
+  const clockRef = useRef(0);
+
+  useFrame((_, rawDt) => {
+    if (!pointsRef.current || count <= 0 || lightingPreset === 'NIGHT') return;
+    clockRef.current += Math.min(0.05, Math.max(0.001, rawDt));
+    const attr = pointsRef.current.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const t = clockRef.current;
+    for (let i = 0; i < count; i += 1) {
+      const s = seeds[i];
+      attr.setY(i, 0.7 + ((Math.sin(t * 0.42 + s) * 0.5 + 0.5) * 2.1));
+      attr.setX(i, positions[i * 3] + Math.sin(t * 0.3 + s) * 0.14);
+    }
+    attr.needsUpdate = true;
+  });
+
+  if (count <= 0 || lightingPreset === 'NIGHT') {
+    return null;
+  }
+
+  return (
+    <points ref={pointsRef}>
+      <bufferGeometry>
+        <bufferAttribute
+          attach="attributes-position"
+          count={count}
+          array={positions}
+          itemSize={3}
+        />
+      </bufferGeometry>
+      <pointsMaterial
+        color={lightingPreset === 'SUNSET' ? '#FED7AA' : '#FFFBEB'}
+        size={0.08}
+        transparent
+        opacity={lightingPreset === 'SUNSET' ? 0.55 : 0.42}
+        depthWrite={false}
+        sizeAttenuation
+      />
+    </points>
+  );
+}
+
 interface SceneControllerProps {
   world: OfficeSimulationWorld;
   paused: boolean;
   batterySaver: boolean;
+  qualitySpec: GraphicsQualitySpec;
+  dynamicShadows: boolean;
   uniformExec: boolean;
   lightingPreset: EffectiveLightingPreset;
   selectedStaffId: string | null;
   customAccessoryMap: Record<string, StaffAccessory | null>;
   onSelectStaff: (staffId: string) => void;
+  onContextLost: () => void;
+  onContextRestored: () => void;
   cameraTargetRef: React.MutableRefObject<CameraTargetState>;
   overlayElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
   onOverlayListChange: (items: OverlayBadge[]) => void;
@@ -120,16 +197,20 @@ function SceneController({
   world,
   paused,
   batterySaver,
+  qualitySpec,
+  dynamicShadows,
   uniformExec,
   lightingPreset,
   selectedStaffId,
   customAccessoryMap,
   onSelectStaff,
+  onContextLost,
+  onContextRestored,
   cameraTargetRef,
   overlayElRefs,
   onOverlayListChange,
 }: SceneControllerProps) {
-  const { camera, size } = useThree();
+  const { camera, size, gl, scene } = useThree();
   const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
   const [visitorsSnapshot, setVisitorsSnapshot] = useState<VisitorAgent[]>([]);
   const lastVisitorKeyRef = useRef('');
@@ -137,10 +218,71 @@ function SceneController({
   const frameAccumRef = useRef(0);
   const projVec = useMemo(() => new THREE.Vector3(), []);
 
+  const lightCfg = LIGHTING_PRESETS[lightingPreset];
+  // Keep anisotropy constant so switching graphics presets never rebuilds all textures
+  const effectiveAnisotropy = useMemo(() => {
+    const hwMax = gl.capabilities?.getMaxAnisotropy?.() ?? 4;
+    return Math.min(4, Math.max(1, hwMax));
+  }, [gl]);
+
+  const chibiSoftShadowTex = useMemo(() => createSoftShadowTexture(), []);
+
+  useEffect(() => {
+    return () => {
+      chibiSoftShadowTex?.dispose();
+    };
+  }, [chibiSoftShadowTex]);
+
+  useEffect(() => {
+    const canvasEl = gl.domElement;
+    if (!canvasEl) return;
+    const handleLost = (e: Event) => {
+      e.preventDefault();
+      onContextLost();
+    };
+    const handleRestored = () => {
+      onContextRestored();
+    };
+    canvasEl.addEventListener('webglcontextlost', handleLost);
+    canvasEl.addEventListener('webglcontextrestored', handleRestored);
+    return () => {
+      canvasEl.removeEventListener('webglcontextlost', handleLost);
+      canvasEl.removeEventListener('webglcontextrestored', handleRestored);
+    };
+  }, [gl, onContextLost, onContextRestored]);
+
+  useEffect(() => {
+    gl.toneMapping = THREE.NeutralToneMapping;
+    gl.toneMappingExposure = lightCfg.toneMappingExposure;
+  }, [gl, lightCfg.toneMappingExposure]);
+
+  useEffect(() => {
+    if (!qualitySpec.enableEnvMap) {
+      scene.environment = null;
+      return;
+    }
+    const envRt = createStudioEnvironment(gl);
+    if (!envRt) return;
+    scene.environment = envRt.texture;
+    return () => {
+      if (scene.environment === envRt.texture) {
+        scene.environment = null;
+      }
+      envRt.dispose();
+    };
+  }, [gl, scene, qualitySpec.enableEnvMap]);
+
+  useEffect(() => {
+    const sceneWithEnvIntensity = scene as THREE.Scene & { environmentIntensity?: number };
+    if (typeof sceneWithEnvIntensity.environmentIntensity === 'number') {
+      sceneWithEnvIntensity.environmentIntensity = qualitySpec.envIntensity;
+    }
+  }, [scene, qualitySpec.envIntensity]);
+
   useFrame((_, rawDt) => {
     if (paused) return;
 
-    const shouldThrottle = batterySaver || world.isAllIdle;
+    const shouldThrottle = qualitySpec.targetFps <= 24 || batterySaver || world.isAllIdle;
     if (shouldThrottle) {
       frameAccumRef.current += rawDt;
       if (frameAccumRef.current < 1 / 24) return;
@@ -203,8 +345,7 @@ function SceneController({
     }
   });
 
-  const lightCfg = LIGHTING_PRESETS[lightingPreset];
-  const { roomZones } = world.layout;
+  const { roomZones, halfWidth, halfDepth } = world.layout;
   const roomCeilingCenters = useMemo(
     () =>
       Object.entries(roomZones).map(([id, zone]) => ({
@@ -223,6 +364,17 @@ function SceneController({
         position={[6, 22, 15]}
         intensity={lightCfg.keyIntensity}
         color={lightCfg.keyColor}
+        castShadow={dynamicShadows}
+        shadow-mapSize-width={qualitySpec.shadowMapSize}
+        shadow-mapSize-height={qualitySpec.shadowMapSize}
+        shadow-camera-left={-12}
+        shadow-camera-right={12}
+        shadow-camera-top={12}
+        shadow-camera-bottom={-12}
+        shadow-camera-near={1}
+        shadow-camera-far={45}
+        shadow-bias={-0.0006}
+        shadow-normalBias={0.03}
       />
       <directionalLight
         position={[-14, 10, 4]}
@@ -257,6 +409,9 @@ function SceneController({
         world={world}
         layout={world.layout}
         lightingPreset={lightingPreset}
+        enableDynamicShadows={dynamicShadows}
+        enableContactAo={qualitySpec.enableContactAo}
+        maxAnisotropy={effectiveAnisotropy}
       />
 
       {world.agents.map((agent) => (
@@ -266,6 +421,8 @@ function SceneController({
           uniformExec={uniformExec}
           customAccessory={customAccessoryMap[agent.profile.id] ?? null}
           selected={selectedStaffId === agent.profile.id}
+          softShadowTex={chibiSoftShadowTex}
+          castShadow={dynamicShadows}
           onSelect={onSelectStaff}
         />
       ))}
@@ -275,8 +432,17 @@ function SceneController({
           key={visitor.profile.id}
           agent={visitor}
           uniformExec={false}
+          softShadowTex={chibiSoftShadowTex}
+          castShadow={dynamicShadows}
         />
       ))}
+
+      <AmbientDustMotes
+        count={qualitySpec.dustMoteCount}
+        lightingPreset={lightingPreset}
+        halfWidth={halfWidth}
+        halfDepth={halfDepth}
+      />
 
       <SparkleBurstsMesh bursts={burstsSnapshot} />
     </>
@@ -301,6 +467,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const setPhotoMode = useAppStore((s) => s.setPhotoMode);
   const simSpeed = useAppStore((s) => s.simSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
+  const graphicsQuality = useAppStore((s) => s.settings.graphicsQuality);
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
@@ -339,6 +506,17 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
 
   const effectiveLighting = resolveEffectiveLighting(lightingMode);
   const lightCfg = LIGHTING_PRESETS[effectiveLighting];
+  const qualitySpec = GRAPHICS_QUALITY_PRESETS[graphicsQuality];
+
+  // Defer Canvas shadow-pipeline remount until the 3D viewport is visible to avoid Android 0x0 WebGL hangs
+  const [appliedShadowMode, setAppliedShadowMode] = useState(qualitySpec.enableDynamicShadows);
+  const [contextRev, setContextRev] = useState(0);
+
+  useEffect(() => {
+    if (visible && appliedShadowMode !== qualitySpec.enableDynamicShadows) {
+      setAppliedShadowMode(qualitySpec.enableDynamicShadows);
+    }
+  }, [visible, appliedShadowMode, qualitySpec.enableDynamicShadows]);
 
   const customAccessoryMap = useMemo(() => {
     const map: Record<string, StaffAccessory | null> = {};
@@ -552,12 +730,18 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         }
       >
         <Canvas
+          key={`office-canvas-${appliedShadowMode ? 'shadow' : 'noshadow'}-${contextRev}`}
           orthographic
-          flat
-          shadows={false}
-          dpr={[1, 1.75]}
+          shadows={appliedShadowMode}
+          dpr={qualitySpec.dpr}
           camera={{ position: [14, 14, 14], zoom: 28, near: 0.1, far: 100 }}
-          gl={{ antialias: true, alpha: true, powerPreference: 'default' }}
+          gl={{
+            antialias: true,
+            alpha: true,
+            powerPreference: 'default',
+            toneMapping: THREE.NeutralToneMapping,
+            toneMappingExposure: lightCfg.toneMappingExposure,
+          }}
           className="h-full w-full"
           onPointerMissed={() => {
             if (pointerTravelRef.current < 10) {
@@ -569,11 +753,15 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             world={world}
             paused={paused}
             batterySaver={batterySaver}
+            qualitySpec={qualitySpec}
+            dynamicShadows={appliedShadowMode}
             uniformExec={officeModifiers.equippedItemIds.includes('item_uniform_exec')}
             lightingPreset={effectiveLighting}
             selectedStaffId={selectedStaffId}
             customAccessoryMap={customAccessoryMap}
             onSelectStaff={handleSelectStaff}
+            onContextLost={() => {}}
+            onContextRestored={() => setContextRev((r) => r + 1)}
             cameraTargetRef={cameraTargetRef}
             overlayElRefs={overlayElRefs}
             onOverlayListChange={setOverlayItems}

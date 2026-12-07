@@ -1,12 +1,65 @@
-import type { LightingMode } from '../../domain/types';
+import type { GraphicsQuality, LightingMode } from '../../domain/types';
 import { t, type TranslationKey } from '../../i18n';
 
 export type EffectiveLightingPreset = 'DAY' | 'SUNSET' | 'NIGHT';
+
+export interface GraphicsQualitySpec {
+  id: GraphicsQuality;
+  targetFps: number;
+  dpr: [number, number];
+  enableEnvMap: boolean;
+  envIntensity: number;
+  enableDynamicShadows: boolean;
+  shadowMapSize: number;
+  enableContactAo: boolean;
+  dustMoteCount: number;
+  maxAnisotropy: number;
+}
+
+export const GRAPHICS_QUALITY_PRESETS: Readonly<Record<GraphicsQuality, GraphicsQualitySpec>> = {
+  LOW: {
+    id: 'LOW',
+    targetFps: 24,
+    dpr: [1, 1.25],
+    enableEnvMap: false,
+    envIntensity: 0,
+    enableDynamicShadows: false,
+    shadowMapSize: 512,
+    enableContactAo: true,
+    dustMoteCount: 0,
+    maxAnisotropy: 4,
+  },
+  BALANCED: {
+    id: 'BALANCED',
+    targetFps: 60,
+    dpr: [1, 1.75],
+    enableEnvMap: true,
+    envIntensity: 0.35,
+    enableDynamicShadows: false,
+    shadowMapSize: 512,
+    enableContactAo: true,
+    dustMoteCount: 16,
+    maxAnisotropy: 4,
+  },
+  HIGH: {
+    id: 'HIGH',
+    targetFps: 60,
+    dpr: [1, 1.75],
+    enableEnvMap: true,
+    envIntensity: 0.45,
+    enableDynamicShadows: true,
+    shadowMapSize: 512,
+    enableContactAo: true,
+    dustMoteCount: 20,
+    maxAnisotropy: 4,
+  },
+};
 
 export interface LightingPresetConfig {
   id: EffectiveLightingPreset;
   label: string;
   stageBgClass: string;
+  toneMappingExposure: number;
   ambientColor: string;
   ambientIntensity: number;
   hemiSky: string;
@@ -57,6 +110,7 @@ export const LIGHTING_PRESETS: Record<EffectiveLightingPreset, LightingPresetCon
     id: 'DAY',
     label: 'Ban ngày',
     stageBgClass: 'from-sky-200 via-blue-50 to-amber-50/90',
+    toneMappingExposure: 1.0,
     ambientColor: '#FFFDF9',
     ambientIntensity: 0.48,
     hemiSky: '#E0F2FE',
@@ -81,6 +135,7 @@ export const LIGHTING_PRESETS: Record<EffectiveLightingPreset, LightingPresetCon
     id: 'SUNSET',
     label: 'Hoàng hôn',
     stageBgClass: 'from-orange-300 via-rose-200 to-indigo-200/95',
+    toneMappingExposure: 1.02,
     ambientColor: '#FFF5EB',
     ambientIntensity: 0.52,
     hemiSky: '#FDBA74',
@@ -105,6 +160,7 @@ export const LIGHTING_PRESETS: Record<EffectiveLightingPreset, LightingPresetCon
     id: 'NIGHT',
     label: 'Ban đêm',
     stageBgClass: 'from-slate-950 via-indigo-950 to-slate-900',
+    toneMappingExposure: 1.0,
     ambientColor: '#FFF8EB',
     ambientIntensity: 0.58,
     hemiSky: '#FEF3C7',

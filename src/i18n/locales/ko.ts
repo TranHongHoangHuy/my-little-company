@@ -605,4 +605,13 @@ export const ko: Record<TranslationKey, string> = {
   'company.errCannotDeleteLast': '마지막 회사는 삭제할 수 없습니다',
   'company.restoreTargetNotice': '복원 대상 회사: {{name}}',
   'company.isolationHint': '각 회사는 지갑, 장부, 통화 및 3D 오피스를 완전히 분리해 관리합니다.',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': '3D 그래픽 품질',
+  'settings.graphics.LOW.title': '배터리 절약 (24 FPS)',
+  'settings.graphics.LOW.desc': '발열을 줄이고 가벼운 바닥 그림자만 유지합니다.',
+  'settings.graphics.BALANCED.title': '균형 (권장)',
+  'settings.graphics.BALANCED.desc': '부드러운 60 FPS, PBR 스튜디오 조명 및 선명한 텍스처.',
+  'settings.graphics.HIGH.title': '높음 (실시간 그림자)',
+  'settings.graphics.HIGH.desc': '최고 해상도와 햇빛 방향 실시간 소프트 섀도우.',
 };

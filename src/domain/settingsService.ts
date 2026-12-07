@@ -5,13 +5,14 @@ import {
   type CurrencyCode,
   type LanguageCode,
 } from '../i18n';
-import type { LightingMode } from './types';
+import type { GraphicsQuality, LightingMode } from './types';
 
 export interface AppSettingsState {
   hideBalance: boolean;
   sfxEnabled: boolean;
   bgmEnabled: boolean;
   batterySaver: boolean;
+  graphicsQuality: GraphicsQuality;
   lightingMode: LightingMode;
   language: LanguageCode;
   currency: CurrencyCode;
@@ -33,6 +34,16 @@ function parseLightingMode(raw: string | undefined): LightingMode {
   return 'AUTO';
 }
 
+function parseGraphicsQuality(
+  raw: string | undefined,
+  legacyBatterySaver: boolean
+): GraphicsQuality {
+  if (raw === 'LOW' || raw === 'BALANCED' || raw === 'HIGH') {
+    return raw;
+  }
+  return legacyBatterySaver ? 'LOW' : 'BALANCED';
+}
+
 export class SettingsService {
   constructor(private driver: ISqliteDriver) {}
 
@@ -43,11 +54,16 @@ export class SettingsService {
     const map = new Map(rows.map((r) => [r.key, r.value]));
     const rawLang = map.get('language');
     const rawCur = map.get('currency');
+    const graphicsQuality = parseGraphicsQuality(
+      map.get('graphics_quality'),
+      map.get('battery_saver') === 'true'
+    );
     return {
       hideBalance: map.get('hide_balance') === 'true',
       sfxEnabled: map.get('sfx_enabled') !== 'false',
       bgmEnabled: map.get('bgm_enabled') !== 'false',
-      batterySaver: map.get('battery_saver') === 'true',
+      batterySaver: graphicsQuality === 'LOW',
+      graphicsQuality,
       lightingMode: parseLightingMode(map.get('lighting_mode')),
       language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
       currency: isValidCurrencyCode(rawCur) ? rawCur : 'VND',

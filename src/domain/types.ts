@@ -270,6 +270,7 @@ export interface CeoReportCard {
 export type StaffAccessory = 'none' | 'headset' | 'hairclip' | 'sunglasses' | 'bowtie' | 'crown';
 
 export type LightingMode = 'AUTO' | 'DAY' | 'SUNSET' | 'NIGHT';
+export type GraphicsQuality = 'LOW' | 'BALANCED' | 'HIGH';
 
 export interface AchievementView {
   id: string;

@@ -605,4 +605,13 @@ export const zhCN: Record<TranslationKey, string> = {
   'company.errCannotDeleteLast': '无法删除唯一的公司',
   'company.restoreTargetNotice': '正在恢复到公司：{{name}}',
   'company.isolationHint': '每家公司拥有完全独立的钱包、账目、货币及 3D 办公室。',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': '3D 画面质量',
+  'settings.graphics.LOW.title': '省电模式 (24 FPS)',
+  'settings.graphics.LOW.desc': '低功耗发热控制，保留轻量接触阴影。',
+  'settings.graphics.BALANCED.title': '均衡模式 (推荐)',
+  'settings.graphics.BALANCED.desc': '流畅 60 FPS，支持 PBR 棚拍光照与高清纹理。',
+  'settings.graphics.HIGH.title': '高画质 (真实阴影)',
+  'settings.graphics.HIGH.desc': '最高清晰度并开启实时柔和动态阴影。',
 };

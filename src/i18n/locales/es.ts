@@ -605,4 +605,13 @@ export const es: Record<TranslationKey, string> = {
   'company.errCannotDeleteLast': 'No se puede eliminar la única empresa',
   'company.restoreTargetNotice': 'Restaurando en la empresa: {{name}}',
   'company.isolationHint': 'Cada empresa mantiene carteras, libro contable, moneda y oficina 3D totalmente separados.',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': 'Calidad Gráfica 3D',
+  'settings.graphics.LOW.title': 'Ahorro de Batería (24 FPS)',
+  'settings.graphics.LOW.desc': 'Menor consumo y sombras de contacto ligeras.',
+  'settings.graphics.BALANCED.title': 'Equilibrada (Recomendada)',
+  'settings.graphics.BALANCED.desc': '60 FPS fluidos con iluminación PBR y texturas nítidas.',
+  'settings.graphics.HIGH.title': 'Alta (Sombras Reales)',
+  'settings.graphics.HIGH.desc': 'Máxima nitidez con sombras dinámicas suaves.',
 };

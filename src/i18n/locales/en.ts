@@ -605,4 +605,13 @@ export const en: Record<TranslationKey, string> = {
   'company.errCannotDeleteLast': 'Cannot delete the only company',
   'company.restoreTargetNotice': 'Restoring into company: {{name}}',
   'company.isolationHint': 'Each company keeps completely separate wallets, ledger, currency, and 3D office.',
+
+  // 3D Graphics Quality (v1.7)
+  'settings.graphicsLabel': '3D Graphics Quality',
+  'settings.graphics.LOW.title': 'Battery Saver (24 FPS)',
+  'settings.graphics.LOW.desc': 'Coolest thermal profile with light contact shadows.',
+  'settings.graphics.BALANCED.title': 'Balanced (Recommended)',
+  'settings.graphics.BALANCED.desc': 'Smooth 60 FPS with PBR studio lighting and crisp textures.',
+  'settings.graphics.HIGH.title': 'High (Real Shadows)',
+  'settings.graphics.HIGH.desc': 'Maximum sharpness with dynamic soft directional shadows.',
 };
