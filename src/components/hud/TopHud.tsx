@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowRight,
@@ -13,6 +13,7 @@ import {
 import { COMPANY_LEVELS } from '../../domain/companyProgressionService';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { registerBackHandler } from '../../utils/backNavigation';
 import { CategoryIcon } from '../common/CategoryIcon';
 
 export function TopHud() {
@@ -32,6 +33,14 @@ export function TopHud() {
   const { t, formatMoney, localizeAccountName } = useI18n();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    return registerBackHandler(() => {
+      setDrawerOpen(false);
+      return true;
+    });
+  }, [drawerOpen]);
   const totalRewardBadges = claimableQuestCount + claimableAchievementCount;
 
   const monthIncome = currentMonthReport?.totalIncome ?? 0;

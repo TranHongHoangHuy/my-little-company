@@ -614,4 +614,19 @@ export const ja: Record<TranslationKey, string> = {
   'settings.graphics.BALANCED.desc': '滑らかな60 FPS、PBRスタジオ照明と高精細テクスチャ。',
   'settings.graphics.HIGH.title': '高画質 (リアル影)',
   'settings.graphics.HIGH.desc': '最高解像度と太陽光のリアルタイムソフトシャドウ。',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': 'もう一度「戻る」を押すと終了します',
+  'settings.legalTitle': 'プライバシーと法的情報',
+  'settings.privacyPolicyBtn': 'プライバシーポリシー',
+  'settings.openSourceLicensesBtn': 'オープンソースライセンス',
+  'settings.privacyModalTitle': 'プライバシーポリシー',
+  'settings.privacyOfflineTitle': '100% オフライン・データ収集なし',
+  'settings.privacyOfflineBody': 'すべての帳簿、口座、取引、PIN設定は端末内のSQLiteにのみ保存されます。外部サーバー、広告、解析SDK、インターネット権限はありません。',
+  'settings.privacyFinanceTitle': '個人向け家計管理ツール',
+  'settings.privacyFinanceBody': 'My Little Companyはオフライン専用の家計管理＆3Dシミュレーションです。実際の銀行口座やカードとは連携せず、融資や現金取引も提供しません。',
+  'settings.privacyControlTitle': 'ユーザーによる完全管理',
+  'settings.privacyControlBody': 'Androidの自動クラウドバックアップは無効（allowBackup=false）です。手動でJSON/CSVを出力するか、会社削除・アンインストールで全データを消去できます。',
+  'settings.licensesModalTitle': 'オープンソースライセンス',
+  'settings.licensesIntro': '本アプリは以下のオープンソースライブラリを利用しています：',
 };

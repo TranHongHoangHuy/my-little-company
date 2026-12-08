@@ -614,4 +614,19 @@ export const ko: Record<TranslationKey, string> = {
   'settings.graphics.BALANCED.desc': '부드러운 60 FPS, PBR 스튜디오 조명 및 선명한 텍스처.',
   'settings.graphics.HIGH.title': '높음 (실시간 그림자)',
   'settings.graphics.HIGH.desc': '최고 해상도와 햇빛 방향 실시간 소프트 섀도우.',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': '뒤로 버튼을 한 번 더 누르면 종료됩니다',
+  'settings.legalTitle': '개인정보 및 법적 고지',
+  'settings.privacyPolicyBtn': '개인정보 처리방침',
+  'settings.openSourceLicensesBtn': '오픈소스 라이선스',
+  'settings.privacyModalTitle': '개인정보 처리방침',
+  'settings.privacyOfflineTitle': '100% 오프라인 · 데이터 수집 없음',
+  'settings.privacyOfflineBody': '모든 장부, 지갑, 거래 내역 및 PIN 설정은 기기 내 SQLite에만 저장됩니다. 원격 서버, 광고, 추적 SDK 및 인터넷 권한이 없습니다.',
+  'settings.privacyFinanceTitle': '개인 가계부 도구 전용',
+  'settings.privacyFinanceBody': 'My Little Company는 오프라인 개인 지출 기록 및 3D 시뮬레이션 앱입니다. 실제 은행이나 카드와 연동되지 않으며 대출이나 실물 금융 거래를 제공하지 않습니다.',
+  'settings.privacyControlTitle': '사용자 완전 제어',
+  'settings.privacyControlBody': 'Android 자동 클라우드 백업이 비활성화(allowBackup=false)되어 있습니다. 언제든지 JSON/CSV를 내보내거나 회사 삭제·앱 제거로 모든 데이터를 지울 수 있습니다.',
+  'settings.licensesModalTitle': '오픈소스 라이선스',
+  'settings.licensesIntro': '이 앱은 다음 오픈소스 라이브러리를 사용하여 제작되었습니다:',
 };

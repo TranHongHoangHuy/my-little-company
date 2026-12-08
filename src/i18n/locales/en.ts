@@ -614,4 +614,19 @@ export const en: Record<TranslationKey, string> = {
   'settings.graphics.BALANCED.desc': 'Smooth 60 FPS with PBR studio lighting and crisp textures.',
   'settings.graphics.HIGH.title': 'High (Real Shadows)',
   'settings.graphics.HIGH.desc': 'Maximum sharpness with dynamic soft directional shadows.',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': 'Press back again to exit',
+  'settings.legalTitle': 'Privacy & Legal',
+  'settings.privacyPolicyBtn': 'Privacy Policy',
+  'settings.openSourceLicensesBtn': 'Open-Source Licenses',
+  'settings.privacyModalTitle': 'Privacy Policy',
+  'settings.privacyOfflineTitle': '100% Offline · Zero Data Collection',
+  'settings.privacyOfflineBody': 'All ledgers, wallets, transactions, and PIN settings stay locally on your device in SQLite. There are no remote servers, ads, trackers, or Internet permissions.',
+  'settings.privacyFinanceTitle': 'Personal Budgeting Tool Only',
+  'settings.privacyFinanceBody': 'My Little Company is strictly an offline personal expense tracker and 3D simulation game. It does not connect to real banks or cards and does not offer loans or real-money transactions.',
+  'settings.privacyControlTitle': 'Full User Control',
+  'settings.privacyControlBody': 'Android cloud auto-backup is disabled (allowBackup=false). Export JSON/CSV manually anytime, or delete a company workspace / uninstall to erase all local data.',
+  'settings.licensesModalTitle': 'Open-Source Licenses',
+  'settings.licensesIntro': 'This app is built with the following open-source libraries:',
 };

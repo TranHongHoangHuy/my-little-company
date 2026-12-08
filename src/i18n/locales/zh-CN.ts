@@ -614,4 +614,19 @@ export const zhCN: Record<TranslationKey, string> = {
   'settings.graphics.BALANCED.desc': '流畅 60 FPS，支持 PBR 棚拍光照与高清纹理。',
   'settings.graphics.HIGH.title': '高画质 (真实阴影)',
   'settings.graphics.HIGH.desc': '最高清晰度并开启实时柔和动态阴影。',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': '再按一次返回键退出应用',
+  'settings.legalTitle': '隐私与法律声明',
+  'settings.privacyPolicyBtn': '隐私政策',
+  'settings.openSourceLicensesBtn': '开源许可声明',
+  'settings.privacyModalTitle': '隐私政策',
+  'settings.privacyOfflineTitle': '100% 离线运行 · 零数据收集',
+  'settings.privacyOfflineBody': '所有账本、钱包、交易记录和 PIN 锁均仅保存在本地 SQLite 数据库中。应用无远程服务器、无广告、无行为追踪且不申请联网权限。',
+  'settings.privacyFinanceTitle': '仅限个人记账工具',
+  'settings.privacyFinanceBody': 'My Little Company 仅为离线个人记账与 3D 模拟经营游戏，不连接真实银行或银行卡，也不提供贷款或真实货币交易服务。',
+  'settings.privacyControlTitle': '用户完全掌控数据',
+  'settings.privacyControlBody': '已关闭 Android 云端自动备份（allowBackup=false）。您可随时手动导出 JSON/CSV，或通过删除公司/卸载应用彻底清除所有本地数据。',
+  'settings.licensesModalTitle': '开源软件许可',
+  'settings.licensesIntro': '本应用使用了以下开源代码库：',
 };

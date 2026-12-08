@@ -5,7 +5,8 @@ import { Share } from '@capacitor/share';
 export async function exportTextFile(
   filename: string,
   content: string,
-  mimeType: string
+  mimeType: string,
+  dialogTitle?: string
 ): Promise<void> {
   if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
     const written = await Filesystem.writeFile({
@@ -17,7 +18,7 @@ export async function exportTextFile(
     await Share.share({
       title: filename,
       url: written.uri,
-      dialogTitle: `Xuất tệp ${filename}`,
+      dialogTitle: dialogTitle ?? filename,
     });
     return;
   }

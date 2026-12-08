@@ -612,6 +612,21 @@ export const vi = {
   'settings.graphics.BALANCED.desc': '60 FPS mượt mà, ánh sáng studio PBR và texture sắc nét.',
   'settings.graphics.HIGH.title': 'Cao (Đổ bóng thật)',
   'settings.graphics.HIGH.desc': 'Độ nét tối đa kèm đổ bóng động theo góc nắng.',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': 'Nhấn quay lại lần nữa để thoát',
+  'settings.legalTitle': 'Pháp lý & Quyền riêng tư',
+  'settings.privacyPolicyBtn': 'Chính sách quyền riêng tư',
+  'settings.openSourceLicensesBtn': 'Giấy phép mã nguồn mở',
+  'settings.privacyModalTitle': 'Chính sách Quyền riêng tư',
+  'settings.privacyOfflineTitle': '100% Ngoại tuyến · Không thu thập dữ liệu',
+  'settings.privacyOfflineBody': 'Mọi sổ quỹ, ví, giao dịch và mã PIN chỉ lưu cục bộ trên máy bằng SQLite. Ứng dụng không có máy chủ, không quảng cáo, không theo dõi và không xin quyền Internet.',
+  'settings.privacyFinanceTitle': 'Công cụ Ghi chép Cá nhân',
+  'settings.privacyFinanceBody': 'My Little Company chỉ là sổ quản lý chi tiêu cá nhân kết hợp mô phỏng 3D. Ứng dụng không liên kết ngân hàng thật, thẻ tín dụng hay cung cấp khoản vay tiền thật.',
+  'settings.privacyControlTitle': 'Toàn quyền Kiểm soát Dữ liệu',
+  'settings.privacyControlBody': 'Sao lưu đám mây tự động Android đã tắt (allowBackup=false). Bạn có thể tự xuất JSON/CSV hoặc xóa công ty / gỡ app để xóa sạch dữ liệu bất cứ lúc nào.',
+  'settings.licensesModalTitle': 'Giấy phép Mã nguồn mở',
+  'settings.licensesIntro': 'Ứng dụng sử dụng các thư viện mã nguồn mở uy tín sau:',
 } as const;
 
 export type TranslationKey = keyof typeof vi;

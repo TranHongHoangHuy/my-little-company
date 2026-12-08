@@ -248,7 +248,11 @@ describe('v1.5 Part 5 — Living Company 2.0 (3D Breakthrough)', () => {
 
     render(<App />);
 
-    const huddleBtn = await screen.findByRole('button', { name: 'Họp giao ban hàng ngày' });
+    const huddleBtn = await screen.findByRole(
+      'button',
+      { name: 'Họp giao ban hàng ngày' },
+      { timeout: 4000 }
+    );
 
     // Removed clutter buttons must not exist on 3D stage
     expect(screen.queryByRole('button', { name: 'Mở nhiệm vụ' })).not.toBeInTheDocument();

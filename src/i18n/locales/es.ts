@@ -614,4 +614,19 @@ export const es: Record<TranslationKey, string> = {
   'settings.graphics.BALANCED.desc': '60 FPS fluidos con iluminación PBR y texturas nítidas.',
   'settings.graphics.HIGH.title': 'Alta (Sombras Reales)',
   'settings.graphics.HIGH.desc': 'Máxima nitidez con sombras dinámicas suaves.',
+
+  // Android Compliance & Legal (v1.8)
+  'app.backPressAgainToExit': 'Pulsa atrás otra vez para salir',
+  'settings.legalTitle': 'Privacidad y Legal',
+  'settings.privacyPolicyBtn': 'Política de Privacidad',
+  'settings.openSourceLicensesBtn': 'Licencias de Código Abierto',
+  'settings.privacyModalTitle': 'Política de Privacidad',
+  'settings.privacyOfflineTitle': '100% Sin Conexión · Cero Recolección',
+  'settings.privacyOfflineBody': 'Todos tus libros, carteras, movimientos y PIN permanecen localmente en SQLite dentro de tu dispositivo. Sin servidores, anuncios, rastreadores ni permiso de Internet.',
+  'settings.privacyFinanceTitle': 'Solo Herramienta Personal',
+  'settings.privacyFinanceBody': 'My Little Company es una app sin conexión para gastos personales y simulación 3D. No se vincula a bancos ni tarjetas reales, ni ofrece préstamos o dinero real.',
+  'settings.privacyControlTitle': 'Control Total del Usuario',
+  'settings.privacyControlBody': 'La copia automática en la nube está desactivada (allowBackup=false). Exporta JSON/CSV manualmente o elimina una empresa / desinstala para borrar todo.',
+  'settings.licensesModalTitle': 'Licencias de Código Abierto',
+  'settings.licensesIntro': 'Esta aplicación utiliza las siguientes bibliotecas de código abierto:',
 };

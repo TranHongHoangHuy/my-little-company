@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+def resolvedStoreFilePath = keystoreProperties.getProperty('storeFile') ?: System.getenv('MLC_KEYSTORE_FILE')
+def resolvedStorePassword = keystoreProperties.getProperty('storePassword') ?: System.getenv('MLC_KEYSTORE_PASSWORD')
+def resolvedKeyAlias = keystoreProperties.getProperty('keyAlias') ?: System.getenv('MLC_KEY_ALIAS')
+def resolvedKeyPassword = keystoreProperties.getProperty('keyPassword') ?: System.getenv('MLC_KEY_PASSWORD')
+def hasReleaseKeystore = resolvedStoreFilePath && file(resolvedStoreFilePath).exists() && resolvedStorePassword && resolvedKeyAlias && resolvedKeyPassword
+
 android {
     namespace "vn.mylittlecompany.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,13 +18,20 @@ android {
         resources {
             excludes += ['build-data.properties']
         }
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
     }
     defaultConfig {
         applicationId "vn.mylittlecompany.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10
-        versionName "1.7.0"
+        versionCode 11
+        versionName "1.8.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,28 +40,29 @@ android {
         }
     }
     lint {
-        checkReleaseBuilds false
-        abortOnError false
+        checkReleaseBuilds true
+        abortOnError true
+        warningsAsErrors false
+        disable 'GradleDependency', 'NewerVersionAvailable', 'AndroidGradlePluginVersion'
     }
     signingConfigs {
         release {
-            def ksFile = file('../../.tools/mlc-release.jks')
-            if (ksFile.exists()) {
-                storeFile ksFile
-                storePassword 'mlc2026release'
-                keyAlias 'mlc_key'
-                keyPassword 'mlc2026release'
+            if (hasReleaseKeystore) {
+                storeFile file(resolvedStoreFilePath)
+                storePassword resolvedStorePassword
+                keyAlias resolvedKeyAlias
+                keyPassword resolvedKeyPassword
             }
         }
     }
     buildTypes {
         release {
-            def ksFile = file('../../.tools/mlc-release.jks')
-            if (ksFile.exists()) {
+            if (hasReleaseKeystore) {
                 signingConfig signingConfigs.release
             }
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
@@ -67,12 +86,3 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
-}

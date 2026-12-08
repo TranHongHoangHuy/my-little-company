@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -8,11 +8,13 @@ import {
   ChevronDown,
   Download,
   FileSpreadsheet,
+  FileText,
   Globe,
   KeyRound,
   Pencil,
   Plus,
   RotateCcw,
+  Scale,
   Shield,
   Sparkles,
   Trash2,
@@ -27,6 +29,10 @@ import {
   type CompanyProfile,
 } from '../../domain/companyRegistry';
 import { getTodayIsoDate } from '../../domain/formatters';
+import {
+  APP_VERSION,
+  OPEN_SOURCE_LICENSES,
+} from '../../domain/legalInfo';
 import type { AccountType, AccountWithBalance, GraphicsQuality } from '../../domain/types';
 import {
   CURRENCY_LIST,
@@ -37,6 +43,7 @@ import {
 } from '../../i18n';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { registerBackHandler } from '../../utils/backNavigation';
 import { exportTextFile } from '../../utils/fileExport';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { RecurringManagerCard } from '../recurring/RecurringBannerAndModal';
@@ -109,6 +116,7 @@ export function SettingsScreen() {
   // Compact Language & Currency picker modal state
   const [localePickerMode, setLocalePickerMode] = useState<'LANGUAGE' | 'CURRENCY' | null>(null);
   const [graphicsPickerOpen, setGraphicsPickerOpen] = useState(false);
+  const [legalModalMode, setLegalModalMode] = useState<'PRIVACY' | 'LICENSES' | null>(null);
   const currentLangOption =
     SUPPORTED_LANGUAGES.find((opt) => opt.code === language) ?? SUPPORTED_LANGUAGES[0];
   const currentCurrencySpec = CURRENCY_SPECS[currency];
@@ -119,6 +127,66 @@ export function SettingsScreen() {
   const [pinNew, setPinNew] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+
+  const hasOpenModal = Boolean(
+    legalModalMode ||
+      deletingCompany ||
+      companyModalMode ||
+      editingWallet ||
+      pendingRestoreJson ||
+      pinMode ||
+      localePickerMode ||
+      graphicsPickerOpen
+  );
+
+  useEffect(() => {
+    if (!hasOpenModal) return;
+    return registerBackHandler(() => {
+      if (legalModalMode) {
+        setLegalModalMode(null);
+        return true;
+      }
+      if (deletingCompany) {
+        setDeletingCompany(null);
+        return true;
+      }
+      if (companyModalMode) {
+        setCompanyModalMode(null);
+        return true;
+      }
+      if (editingWallet) {
+        setEditingWallet(null);
+        return true;
+      }
+      if (pendingRestoreJson) {
+        setPendingRestoreJson(null);
+        return true;
+      }
+      if (pinMode) {
+        setPinMode(null);
+        return true;
+      }
+      if (localePickerMode) {
+        setLocalePickerMode(null);
+        return true;
+      }
+      if (graphicsPickerOpen) {
+        setGraphicsPickerOpen(false);
+        return true;
+      }
+      return false;
+    });
+  }, [
+    hasOpenModal,
+    legalModalMode,
+    deletingCompany,
+    companyModalMode,
+    editingWallet,
+    pendingRestoreJson,
+    pinMode,
+    localePickerMode,
+    graphicsPickerOpen,
+  ]);
 
   const handleCreateWallet = async () => {
     setErrorMsg(null);
@@ -756,8 +824,46 @@ export function SettingsScreen() {
           </p>
         </div>
 
+        {/* Legal & Privacy Card */}
+        <div
+          data-testid="settings-legal-card"
+          className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80"
+        >
+          <div className="mb-2.5 flex items-center gap-2">
+            <Scale className="h-4 w-4 text-transfer" />
+            <h3 className="text-sm font-bold text-slate-900">{t('settings.legalTitle')}</h3>
+          </div>
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="open-privacy-policy-btn"
+              onClick={() => setLegalModalMode('PRIVACY')}
+              className="flex w-full items-center justify-between rounded-2xl bg-slate-50 px-3 py-2.5 text-left ring-1 ring-slate-200/70 transition active:scale-[0.99]"
+            >
+              <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <Shield className="h-3.5 w-3.5 text-emerald-600" />
+                <span>{t('settings.privacyPolicyBtn')}</span>
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-slate-400" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-licenses-btn"
+              onClick={() => setLegalModalMode('LICENSES')}
+              className="flex w-full items-center justify-between rounded-2xl bg-slate-50 px-3 py-2.5 text-left ring-1 ring-slate-200/70 transition active:scale-[0.99]"
+            >
+              <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <FileText className="h-3.5 w-3.5 text-transfer" />
+                <span>{t('settings.openSourceLicensesBtn')}</span>
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-slate-400" />
+            </button>
+          </div>
+        </div>
+
         <p className="pt-1 text-center text-[11px] font-medium text-slate-400">
-          {t('settings.versionFooter', { version: '1.7.0' })}
+          {t('settings.versionFooter', { version: APP_VERSION })}
         </p>
       </div>
 
@@ -1326,6 +1432,102 @@ export function SettingsScreen() {
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Privacy Policy & Open-Source Licenses Modal */}
+      {legalModalMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label={t('app.close')}
+            onClick={() => setLegalModalMode(null)}
+            className="absolute inset-0 bg-slate-900/45"
+          />
+          <div
+            data-testid={
+              legalModalMode === 'PRIVACY' ? 'privacy-policy-modal' : 'open-source-licenses-modal'
+            }
+            className="relative z-10 w-full max-w-sm rounded-3xl bg-white p-4 shadow-xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {legalModalMode === 'PRIVACY' ? (
+                  <Shield className="h-4 w-4 text-emerald-600" />
+                ) : (
+                  <FileText className="h-4 w-4 text-transfer" />
+                )}
+                <h4 className="text-sm font-bold text-slate-900">
+                  {legalModalMode === 'PRIVACY'
+                    ? t('settings.privacyModalTitle')
+                    : t('settings.licensesModalTitle')}
+                </h4>
+              </div>
+              <button
+                type="button"
+                aria-label={t('app.close')}
+                onClick={() => setLegalModalMode(null)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {legalModalMode === 'PRIVACY' ? (
+              <div className="max-h-80 space-y-2.5 overflow-y-auto pr-0.5 text-xs leading-relaxed text-slate-600">
+                <div className="rounded-2xl bg-emerald-50/80 p-3 ring-1 ring-emerald-200/80">
+                  <p className="font-bold text-emerald-900">
+                    {t('settings.privacyOfflineTitle')}
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-800">
+                    {t('settings.privacyOfflineBody')}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80">
+                  <p className="font-bold text-slate-900">{t('settings.privacyFinanceTitle')}</p>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    {t('settings.privacyFinanceBody')}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80">
+                  <p className="font-bold text-slate-900">{t('settings.privacyControlTitle')}</p>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    {t('settings.privacyControlBody')}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="max-h-80 space-y-2 overflow-y-auto pr-0.5">
+                <p className="text-[11px] text-slate-500">{t('settings.licensesIntro')}</p>
+                {OPEN_SOURCE_LICENSES.map((item) => (
+                  <div
+                    key={item.name}
+                    className="flex items-start justify-between gap-2 rounded-2xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200/80"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900">
+                        {item.name} <span className="font-normal text-slate-400">({item.version})</span>
+                      </p>
+                      <p className="text-[10px] text-slate-500">{item.author}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-transfer ring-1 ring-slate-200">
+                      {item.license}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setLegalModalMode(null)}
+              className="mt-3 w-full rounded-2xl bg-slate-900 py-2.5 text-xs font-bold text-white"
+            >
+              {t('app.close')}
+            </button>
           </div>
         </div>
       )}

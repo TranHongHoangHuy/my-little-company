@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { soundManager } from './audio/soundManager';
 import { BottomNav } from './components/hud/BottomNav';
 import { TopHud } from './components/hud/TopHud';
@@ -11,6 +13,7 @@ import { SettingsScreen } from './components/settings/SettingsScreen';
 import { ShopAndQuestsScreen } from './components/shop/ShopAndQuestsScreen';
 import { useI18n } from './i18n/useI18n';
 import { useAppStore } from './store/useAppStore';
+import { createBackPressController } from './utils/backNavigation';
 
 const Office3DStage = lazy(() =>
   import('./components/office3d/Office3DStage').then((m) => ({
@@ -33,10 +36,53 @@ export function App() {
   const { t } = useI18n();
 
   const hiddenAtRef = useRef<number | null>(null);
+  const backControllerRef = useRef(createBackPressController(2000));
+  const exitTimerRef = useRef<number | null>(null);
+  const [exitPromptVisible, setExitPromptVisible] = useState(false);
 
   useEffect(() => {
     void initApp();
   }, [initApp]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    const listenerPromise = CapacitorApp.addListener('backButton', () => {
+      const state = useAppStore.getState();
+      backControllerRef.current.handleBackPress({
+        isLocked: state.isLocked,
+        quickAddOpen: state.quickAddOpen,
+        photoMode: state.photoMode,
+        activeTab: state.activeTab,
+        closeQuickAdd: state.closeQuickAdd,
+        setPhotoMode: state.setPhotoMode,
+        setActiveTab: (tab) => state.setActiveTab(tab),
+        onPromptExit: () => {
+          setExitPromptVisible(true);
+          if (exitTimerRef.current !== null) {
+            window.clearTimeout(exitTimerRef.current);
+          }
+          exitTimerRef.current = window.setTimeout(() => {
+            setExitPromptVisible(false);
+            exitTimerRef.current = null;
+          }, 2000);
+        },
+        exitApp: () => CapacitorApp.exitApp(),
+      });
+    });
+
+    return () => {
+      active = false;
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+      void listenerPromise.then((handle) => {
+        if (!active) {
+          void handle.remove();
+        }
+      });
+    };
+  }, []);
 
   // Unlock offline WebAudio on first user gesture
   useEffect(() => {
@@ -94,40 +140,52 @@ export function App() {
   const isOfficePhotoMode = photoMode && activeTab === 'OFFICE';
 
   return (
-    <main className="mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
-      {!isOfficePhotoMode && <TopHud />}
-      {!isOfficePhotoMode && (activeTab === 'OFFICE' || activeTab === 'HISTORY') && (
-        <DueRecurringBanner />
-      )}
+    <div className="flex h-full w-full justify-center sm:bg-slate-200/70">
+      <main className="relative mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60 sm:shadow-xl sm:ring-1 sm:ring-slate-300/60">
+        {!isOfficePhotoMode && <TopHud />}
+        {!isOfficePhotoMode && (activeTab === 'OFFICE' || activeTab === 'HISTORY') && (
+          <DueRecurringBanner />
+        )}
 
-      <Suspense
-        fallback={
-          <div
-            className={`flex flex-1 items-center justify-center bg-slate-100 ${
-              activeTab === 'OFFICE' ? 'flex' : 'hidden'
-            }`}
-          >
-            <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
-              <p className="text-xs font-bold text-slate-800">{t('app.loading3d')}</p>
+        <Suspense
+          fallback={
+            <div
+              className={`flex flex-1 items-center justify-center bg-slate-100 ${
+                activeTab === 'OFFICE' ? 'flex' : 'hidden'
+              }`}
+            >
+              <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
+                <p className="text-xs font-bold text-slate-800">{t('app.loading3d')}</p>
+              </div>
             </div>
+          }
+        >
+          <Office3DStage
+            key={activeCompanyId}
+            visible={activeTab === 'OFFICE'}
+            paused={activeTab !== 'OFFICE' || quickAddOpen}
+          />
+        </Suspense>
+
+        {activeTab === 'HISTORY' && <HistoryScreen />}
+        {activeTab === 'REPORTS' && <ReportsScreen />}
+        {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
+        {activeTab === 'SETTINGS' && <SettingsScreen />}
+
+        {!isOfficePhotoMode && <BottomNav />}
+        <QuickAddSheet />
+
+        {exitPromptVisible && (
+          <div
+            data-testid="exit-back-toast"
+            role="status"
+            className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900/90 px-4 py-2 text-xs font-semibold text-white shadow-lg"
+          >
+            {t('app.backPressAgainToExit')}
           </div>
-        }
-      >
-        <Office3DStage
-          key={activeCompanyId}
-          visible={activeTab === 'OFFICE'}
-          paused={activeTab !== 'OFFICE' || quickAddOpen}
-        />
-      </Suspense>
-
-      {activeTab === 'HISTORY' && <HistoryScreen />}
-      {activeTab === 'REPORTS' && <ReportsScreen />}
-      {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
-      {activeTab === 'SETTINGS' && <SettingsScreen />}
-
-      {!isOfficePhotoMode && <BottomNav />}
-      <QuickAddSheet />
-    </main>
+        )}
+      </main>
+    </div>
   );
 }
 
