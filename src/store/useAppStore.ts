@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { soundManager } from '../audio/soundManager';
 import { createAppDatabase, deleteAppDatabase, type AppDatabase } from '../db/database';
 import type { ISqliteDriver } from '../db/types';
-import { AccountService } from '../domain/accountService';
+import { AccountService, computeTotalSummary } from '../domain/accountService';
 import { AchievementService } from '../domain/achievementService';
 import { BackupService } from '../domain/backupService';
 import { BudgetService } from '../domain/budgetService';
@@ -15,7 +15,7 @@ import {
   type CompanyProfile,
   type GlobalAppPreferences,
 } from '../domain/companyRegistry';
-import { DebtService } from '../domain/debtService';
+import { DebtService, summarizeDebts } from '../domain/debtService';
 import { getTodayIsoDate } from '../domain/formatters';
 import { LedgerService, type TransactionInput } from '../domain/ledgerService';
 import { PinSecurityService } from '../domain/pinSecurityService';
@@ -28,7 +28,7 @@ import {
   type AppSettingsState,
   type BooleanSettingKey,
 } from '../domain/settingsService';
-import { ShopService } from '../domain/shopService';
+import { ShopService, computeOfficeModifiersFromItems } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
 import { StaffStatsService } from '../domain/staffStatsService';
 import {
@@ -406,6 +406,8 @@ export function createAppStore() {
   let inMemoryMode = false;
   let inMemoryPool: Map<string, Uint8Array> | undefined = undefined;
   let driverOverrideRef: ISqliteDriver | undefined = undefined;
+  let loadAllInFlight: Promise<void> | null = null;
+  let loadAllPending = false;
   const currentMonth = getTodayIsoDate().slice(0, 7);
 
   return create<AppStoreState>((set, get) => {
@@ -506,71 +508,91 @@ export function createAppStore() {
       await recurring.processAutoApplyDue(getTodayIsoDate());
     };
 
-    const loadAllData = async () => {
+    const runLoadAllData = async () => {
       const svc = requireServices();
       const { selectedMonthKey, historyAccountId, historySearchQuery } = get();
-      const thisMonthKey = getTodayIsoDate().slice(0, 7);
+      const todayIso = getTodayIsoDate();
+      const thisMonthKey = todayIso.slice(0, 7);
 
-      const settings = await svc.settings.getSettings();
-      setActiveLocale(settings.language, settings.currency);
-
+      // Phase 1: Single-pass core queries
       const [
-        accounts,
+        settingsWithPin,
         allAccounts,
-        categories,
         allCategories,
         savingGoals,
         recurringTemplates,
-        dueRecurringTemplates,
-        totalSummary,
-        currentMonthReport,
-        selectedMonthReport,
-        sixMonthTrend,
-        ceoReportCard,
-        historyGroups,
-        budgets,
         debts,
-        debtSummary,
-        cfoInsight,
         companyState,
-        shopItems,
-        quests,
-        achievements,
-        staffStats,
-        pinEnabled,
-        pinLength,
+        budgets,
+        historyGroups,
       ] = await Promise.all([
-        svc.accounts.listAccounts(false),
+        svc.settings.getSettingsWithPin(),
         svc.accounts.listAccounts(true),
-        svc.categoryService.listCategories({ includeArchived: false }),
         svc.categoryService.listCategories({ includeArchived: true }),
         svc.savingGoals.listGoals(false),
         svc.recurring.listTemplates(false),
-        svc.recurring.listDueTemplates(getTodayIsoDate()),
-        svc.accounts.getTotalSummary(),
-        svc.reports.getMonthlyReport(thisMonthKey),
-        svc.reports.getMonthlyReport(selectedMonthKey),
-        svc.reports.getSixMonthTrend(selectedMonthKey, 6),
-        svc.reports.getCeoReportCard(selectedMonthKey),
+        svc.debts.listDebts(false, todayIso),
+        svc.progression.getState(),
+        svc.budgets.getMonthlyBudgets(selectedMonthKey),
         svc.ledger.queryTransactions({
           monthKey: selectedMonthKey,
           accountId: historyAccountId ?? undefined,
           searchQuery: historySearchQuery || undefined,
         }),
-        svc.budgets.getMonthlyBudgets(selectedMonthKey),
-        svc.debts.listDebts(false),
-        svc.debts.getSummary(),
-        svc.cfo.getMonthlyInsight(selectedMonthKey),
-        svc.progression.getState(),
-        svc.shop.listItems(),
-        svc.quests.listQuests(),
-        svc.achievements.listAchievements(),
-        svc.staffStats.listStaffStats(),
-        svc.pin.hasPin(),
-        svc.pin.getPinLength(),
       ]);
 
-      const officeModifiers = await svc.shop.getOfficeModifiers(companyState.maxStaff);
+      const { settings, pinEnabled, pinLength } = settingsWithPin;
+      setActiveLocale(settings.language, settings.currency);
+
+      // Derive active collections & totals in memory (0 SQLite roundtrips)
+      const accounts = allAccounts.filter((a) => !a.isArchived);
+      const categories = allCategories.filter((c) => !c.isArchived);
+      const dueRecurringTemplates = recurringTemplates
+        .filter((r) => r.isActive && r.nextDueDate <= todayIso)
+        .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+      const debtSummary = summarizeDebts(debts);
+      const totalSummary = computeTotalSummary(accounts, debtSummary);
+
+      // Phase 2: Dependent analytics & gamification reusing Phase 1
+      const sameMonth = selectedMonthKey === thisMonthKey;
+      const [
+        shopItems,
+        currentMonthReport,
+        otherMonthReport,
+        sixMonthTrend,
+        quests,
+        achievements,
+        staffStats,
+      ] = await Promise.all([
+        svc.shop.listItems(companyState),
+        svc.reports.getMonthlyReport(thisMonthKey),
+        sameMonth ? Promise.resolve(null) : svc.reports.getMonthlyReport(selectedMonthKey),
+        svc.reports.getSixMonthTrend(selectedMonthKey, 6),
+        svc.quests.listQuests(todayIso, {
+          companyState,
+          monthBudgets: budgets,
+          monthBudgetsKey: selectedMonthKey,
+        }),
+        svc.achievements.listAchievements(companyState),
+        svc.staffStats.listStaffStats(),
+      ]);
+
+      const selectedMonthReport = sameMonth ? currentMonthReport : otherMonthReport!;
+      const [ceoReportCard, cfoInsight] = await Promise.all([
+        svc.reports.getCeoReportCard(selectedMonthKey, {
+          monthly: selectedMonthReport,
+          budgets,
+          savingGoals,
+        }),
+        svc.cfo.getMonthlyInsight(selectedMonthKey, todayIso, {
+          activeAccounts: accounts,
+          monthlyReport: selectedMonthReport,
+          budgets,
+          recurringTemplates,
+        }),
+      ]);
+
+      const officeModifiers = computeOfficeModifiersFromItems(companyState.maxStaff, shopItems);
       const claimableQuestCount = quests.filter((q) => q.claimable).length;
       const claimableAchievementCount = achievements.filter((a) => a.claimable).length;
 
@@ -609,6 +631,26 @@ export function createAppStore() {
         pinEnabled,
         pinLength,
       });
+    };
+
+    const loadAllData = async () => {
+      if (loadAllInFlight) {
+        loadAllPending = true;
+        await loadAllInFlight;
+        return;
+      }
+      loadAllInFlight = (async () => {
+        do {
+          loadAllPending = false;
+          await runLoadAllData();
+        } while (loadAllPending && services !== null);
+      })();
+      try {
+        await loadAllInFlight;
+      } finally {
+        loadAllInFlight = null;
+        loadAllPending = false;
+      }
     };
 
     return {
@@ -708,6 +750,8 @@ export function createAppStore() {
       },
 
       closeAppDb: async () => {
+        loadAllInFlight = null;
+        loadAllPending = false;
         if (services) {
           services.unsubBus();
           await services.db.close();
@@ -742,11 +786,15 @@ export function createAppStore() {
         set({ activeTab: tab, photoMode: false });
         if (tab === 'REPORTS' && services) {
           const thisMonthKey = getTodayIsoDate().slice(0, 7);
-          const outcome = await services.progression.rewardMonthlyReportView(thisMonthKey);
-          if (outcome.leveledUp) {
-            soundManager.playLevelUp();
+          if (get().companyState?.lastReportRewardMonth !== thisMonthKey) {
+            const outcome = await services.progression.rewardMonthlyReportView(thisMonthKey);
+            if (outcome.leveledUp) {
+              soundManager.playLevelUp();
+            }
+            if (outcome.awardedXp > 0 || outcome.awardedCoins > 0) {
+              await loadAllData();
+            }
           }
-          await loadAllData();
         }
       },
 
@@ -932,8 +980,8 @@ export function createAppStore() {
         else if (input.type === 'EXPENSE') soundManager.playPaperOut();
         else soundManager.playStamp();
 
-        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
         await loadAllData();
+        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
 
         const nextLevel = get().companyState?.level ?? 1;
         if (nextLevel > prevLevel) {
@@ -946,8 +994,8 @@ export function createAppStore() {
         const svc = requireServices();
         await svc.ledger.deleteTransaction(id);
         soundManager.playTap();
-        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
         await loadAllData();
+        set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
       },
 
       saveBudget: async (categoryId, limitAmount) => {
@@ -1246,6 +1294,8 @@ export function createAppStore() {
         }
 
         set({ isSwitchingCompany: true });
+        loadAllInFlight = null;
+        loadAllPending = false;
         try {
           if (services) {
             services.unsubBus();
@@ -1287,6 +1337,8 @@ export function createAppStore() {
         });
 
         set({ isSwitchingCompany: true });
+        loadAllInFlight = null;
+        loadAllPending = false;
         try {
           if (services) {
             services.unsubBus();
@@ -1348,6 +1400,8 @@ export function createAppStore() {
         }
 
         set({ isSwitchingCompany: true });
+        loadAllInFlight = null;
+        loadAllPending = false;
         try {
           if (services) {
             services.unsubBus();

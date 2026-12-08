@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   EyeOff,
@@ -282,16 +282,17 @@ function SceneController({
   useFrame((_, rawDt) => {
     if (paused) return;
 
+    const safeDt = Math.min(0.05, Math.max(0, rawDt));
     const shouldThrottle = qualitySpec.targetFps <= 24 || batterySaver || world.isAllIdle;
     if (shouldThrottle) {
-      frameAccumRef.current += rawDt;
+      frameAccumRef.current += safeDt;
       if (frameAccumRef.current < 1 / 24) return;
       const stepDt = frameAccumRef.current;
       frameAccumRef.current = 0;
       world.step(stepDt);
     } else {
       frameAccumRef.current = 0;
-      world.step(rawDt);
+      world.step(safeDt);
     }
 
     // Update sparkles when bursts are active
@@ -451,14 +452,15 @@ function SceneController({
 
 export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const totalSummary = useAppStore((s) => s.totalSummary);
-  const companyState = useAppStore((s) => s.companyState);
+  const companyLevel = useAppStore((s) => s.companyState?.level ?? 1);
+  const companyLevelTitle = useAppStore((s) => s.companyState?.levelTitle ?? 'Small Office');
+  const lastHuddleDate = useAppStore((s) => s.companyState?.lastHuddleDate ?? null);
   const officeModifiers = useAppStore((s) => s.officeModifiers);
   const savingGoals = useAppStore((s) => s.savingGoals);
   const staffStats = useAppStore((s) => s.staffStats);
-  const shopItems = useAppStore((s) => s.shopItems);
-  const cfoInsight = useAppStore((s) => s.cfoInsight);
-  const currentMonthReport = useAppStore((s) => s.currentMonthReport);
-  const debtSummary = useAppStore((s) => s.debtSummary);
+  const vipUnlocked = useAppStore((s) =>
+    s.shopItems.some((i) => i.id === 'item_vip_accessories' && i.owned)
+  );
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setShopSubTab = useAppStore((s) => s.setShopSubTab);
   const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
@@ -477,7 +479,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const [stageToast, setStageToast] = useState<string | null>(null);
   const stageToastTimerRef = useRef<number | null>(null);
 
-  const companyLevel = companyState?.level ?? 1;
   const initialTier = resolveOfficeTier(companyLevel, officeModifiers.effectiveMaxStaff);
 
   const worldRef = useRef<OfficeSimulationWorld | null>(null);
@@ -518,22 +519,22 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     }
   }, [visible, appliedShadowMode, qualitySpec.enableDynamicShadows]);
 
+  const accessorySignature = staffStats
+    .map((s) => `${s.staffId}:${s.customAccessory ?? ''}`)
+    .join('|');
+
   const customAccessoryMap = useMemo(() => {
     const map: Record<string, StaffAccessory | null> = {};
     for (const s of staffStats) {
       map[s.staffId] = s.customAccessory;
     }
     return map;
-  }, [staffStats]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessorySignature]);
 
   const selectedStaff = useMemo(
     () => (selectedStaffId ? staffStats.find((s) => s.staffId === selectedStaffId) ?? null : null),
     [selectedStaffId, staffStats]
-  );
-
-  const vipUnlocked = useMemo(
-    () => shopItems.some((i) => i.id === 'item_vip_accessories' && i.owned),
-    [shopItems]
   );
 
   useEffect(() => {
@@ -558,7 +559,12 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     world.setCustomAccessories(customAccessoryMap);
   }, [world, customAccessoryMap]);
 
+  const modifierSignature = `${companyLevel}|${officeModifiers.effectiveMaxStaff}|${officeModifiers.equipmentSpeedFactor}|${officeModifiers.equippedItemIds.join(',')}`;
+  const lastModifierSigRef = useRef<string>('');
+
   useEffect(() => {
+    if (lastModifierSigRef.current === modifierSignature) return;
+    lastModifierSigRef.current = modifierSignature;
     world.setModifiers(
       officeModifiers.effectiveMaxStaff,
       officeModifiers.equipmentSpeedFactor,
@@ -570,7 +576,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       cameraTargetRef.current.zoom = getCameraPresetForTier(world.layout.tier).zoom;
     }
     setWorldRevision((v) => v + 1);
-  }, [world, officeModifiers, companyLevel]);
+  }, [world, modifierSignature, officeModifiers, companyLevel]);
 
   useEffect(() => {
     world.setSpeedMultiplier(simSpeed === '2x' ? 2 : 1);
@@ -630,10 +636,13 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     }
   };
 
-  const handleSelectStaff = (staffId: string) => {
+  const handleSelectStaff = useCallback((staffId: string) => {
     if (pointerTravelRef.current > 10) return;
     setSelectedStaffId((prev) => (prev === staffId ? null : staffId));
-  };
+  }, []);
+
+  const handleContextLost = useCallback(() => {}, []);
+  const handleContextRestored = useCallback(() => setContextRev((r) => r + 1), []);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     cameraTargetRef.current.zoom = Math.min(
@@ -660,15 +669,16 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     }, durationMs);
   };
 
-  const hasHuddledToday = companyState?.lastHuddleDate === getTodayIsoDate();
+  const hasHuddledToday = lastHuddleDate === getTodayIsoDate();
 
   const handleDailyHuddle = async () => {
+    const storeState = useAppStore.getState();
     const quotes = buildSmartHuddleQuotes({
-      cfoInsight,
-      currentMonthReport,
-      savingGoals,
-      debtSummary,
-      hideBalance,
+      cfoInsight: storeState.cfoInsight,
+      currentMonthReport: storeState.currentMonthReport,
+      savingGoals: storeState.savingGoals,
+      debtSummary: storeState.debtSummary,
+      hideBalance: storeState.settings.hideBalance,
     });
     world.triggerTeamHuddle(quotes);
     try {
@@ -707,8 +717,10 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
 
   return (
     <section
-      className={`relative flex-1 overflow-hidden bg-gradient-to-b ${lightCfg.stageBgClass} ${
-        visible ? 'block' : 'hidden'
+      aria-hidden={!visible}
+      data-testid="office-3d-stage"
+      className={`absolute inset-0 overflow-hidden bg-gradient-to-b ${lightCfg.stageBgClass} ${
+        visible ? 'visible z-10 pointer-events-auto' : 'invisible z-0 pointer-events-none'
       }`}
       style={{ touchAction: 'none' }}
       onPointerDown={handlePointerDown}
@@ -731,6 +743,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       >
         <Canvas
           key={`office-canvas-${appliedShadowMode ? 'shadow' : 'noshadow'}-${contextRev}`}
+          frameloop={visible && !paused ? 'always' : 'never'}
           orthographic
           shadows={appliedShadowMode}
           dpr={qualitySpec.dpr}
@@ -760,8 +773,8 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             selectedStaffId={selectedStaffId}
             customAccessoryMap={customAccessoryMap}
             onSelectStaff={handleSelectStaff}
-            onContextLost={() => {}}
-            onContextRestored={() => setContextRev((r) => r + 1)}
+            onContextLost={handleContextLost}
+            onContextRestored={handleContextRestored}
             cameraTargetRef={cameraTargetRef}
             overlayElRefs={overlayElRefs}
             onOverlayListChange={setOverlayItems}
@@ -770,7 +783,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       </WebGlErrorBoundary>
 
       {/* Projected 2D Crisp Floating Money & Chat Overlay */}
-      {!photoMode && (
+      {visible && !photoMode && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {overlayItems.map((item) => {
             const badgeStyle =
@@ -797,7 +810,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         </div>
       )}
 
-      {photoMode ? (
+      {visible && (photoMode ? (
         <button
           type="button"
           onPointerDown={stopTouch}
@@ -818,7 +831,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
               <span className="truncate">
-                {localizeLevelTitle(companyLevel, companyState?.levelTitle ?? 'Small Office')}
+                {localizeLevelTitle(companyLevel, companyLevelTitle)}
               </span>
               <span className="shrink-0 text-slate-300">•</span>
               <span className="shrink-0 whitespace-nowrap text-blue-700">
@@ -905,7 +918,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             </div>
           )}
         </>
-      )}
+      ))}
     </section>
   );
 }

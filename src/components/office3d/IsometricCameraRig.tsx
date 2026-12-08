@@ -32,7 +32,8 @@ export function IsometricCameraRig({ targetRef }: IsometricCameraRigProps) {
   }, [camera, targetRef]);
 
   useFrame((_, dt) => {
-    const alpha = Math.min(1, dt * 14);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    const alpha = Math.min(1, safeDt * 14);
     const goal = targetRef.current;
     smoothTarget.current.x += (goal.x - smoothTarget.current.x) * alpha;
     smoothTarget.current.z += (goal.z - smoothTarget.current.z) * alpha;

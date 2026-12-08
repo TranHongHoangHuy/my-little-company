@@ -147,30 +147,36 @@ export function App() {
           <DueRecurringBanner />
         )}
 
-        <Suspense
-          fallback={
-            <div
-              className={`flex flex-1 items-center justify-center bg-slate-100 ${
-                activeTab === 'OFFICE' ? 'flex' : 'hidden'
-              }`}
-            >
-              <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-bold text-slate-800">{t('app.loading3d')}</p>
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Suspense
+            fallback={
+              <div
+                className={`flex flex-1 items-center justify-center bg-slate-100 ${
+                  activeTab === 'OFFICE' ? 'flex' : 'hidden'
+                }`}
+              >
+                <div className="rounded-3xl bg-white/90 px-5 py-4 text-center shadow-sm ring-1 ring-slate-200">
+                  <p className="text-xs font-bold text-slate-800">{t('app.loading3d')}</p>
+                </div>
               </div>
-            </div>
-          }
-        >
-          <Office3DStage
-            key={activeCompanyId}
-            visible={activeTab === 'OFFICE'}
-            paused={activeTab !== 'OFFICE' || quickAddOpen}
-          />
-        </Suspense>
+            }
+          >
+            <Office3DStage
+              key={activeCompanyId}
+              visible={activeTab === 'OFFICE'}
+              paused={activeTab !== 'OFFICE' || quickAddOpen}
+            />
+          </Suspense>
 
-        {activeTab === 'HISTORY' && <HistoryScreen />}
-        {activeTab === 'REPORTS' && <ReportsScreen />}
-        {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
-        {activeTab === 'SETTINGS' && <SettingsScreen />}
+          {activeTab !== 'OFFICE' && (
+            <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
+              {activeTab === 'HISTORY' && <HistoryScreen />}
+              {activeTab === 'REPORTS' && <ReportsScreen />}
+              {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
+              {activeTab === 'SETTINGS' && <SettingsScreen />}
+            </div>
+          )}
+        </div>
 
         {!isOfficePhotoMode && <BottomNav />}
         <QuickAddSheet />

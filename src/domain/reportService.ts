@@ -5,14 +5,11 @@ import type {
   CategoryBreakdownItem,
   CeoGrade,
   CeoReportCard,
+  MonthlyBudgetItem,
   MonthlyReport,
   MonthlyTrendPoint,
+  SavingGoalView,
 } from './types';
-
-interface TotalsRow {
-  total_income: number;
-  total_expense: number;
-}
 
 interface BreakdownRow {
   category_id: string;
@@ -32,25 +29,42 @@ export class ReportService {
 
     const prevMonthKey = getPreviousMonthKey(monthKey);
 
-    const currentRows = await this.driver.query<TotalsRow>(
-      `SELECT
-        COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
-        COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
-       FROM transactions
-       WHERE substr(tx_date, 1, 7) = ?`,
-      [monthKey]
-    );
+    const [summaryRows, breakdownRows] = await Promise.all([
+      this.driver.query<{
+        mk: string;
+        total_income: number;
+        total_expense: number;
+      }>(
+        `SELECT
+          substr(tx_date, 1, 7) AS mk,
+          COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
+          COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
+         FROM transactions
+         WHERE substr(tx_date, 1, 7) IN (?, ?)
+         GROUP BY mk`,
+        [monthKey, prevMonthKey]
+      ),
+      this.driver.query<BreakdownRow>(
+        `SELECT
+          c.id AS category_id,
+          c.name AS category_name,
+          c.icon AS category_icon,
+          c.color AS category_color,
+          SUM(t.amount) AS amount
+         FROM transactions t
+         JOIN categories c ON c.id = t.category_id
+         WHERE substr(t.tx_date, 1, 7) = ? AND t.type = 'EXPENSE'
+         GROUP BY c.id, c.name, c.icon, c.color
+         ORDER BY amount DESC, c.sort_order ASC`,
+        [monthKey]
+      ),
+    ]);
 
-    const prevRows = await this.driver.query<{ total_expense: number }>(
-      `SELECT COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
-       FROM transactions
-       WHERE substr(tx_date, 1, 7) = ?`,
-      [prevMonthKey]
-    );
-
-    const totalIncome = Number(currentRows[0]?.total_income ?? 0);
-    const totalExpense = Number(currentRows[0]?.total_expense ?? 0);
-    const prevMonthExpense = Number(prevRows[0]?.total_expense ?? 0);
+    const currentRow = summaryRows.find((r) => r.mk === monthKey);
+    const prevRow = summaryRows.find((r) => r.mk === prevMonthKey);
+    const totalIncome = Number(currentRow?.total_income ?? 0);
+    const totalExpense = Number(currentRow?.total_expense ?? 0);
+    const prevMonthExpense = Number(prevRow?.total_expense ?? 0);
     const netSavings = totalIncome - totalExpense;
 
     let expenseChangePct: number | null;
@@ -60,21 +74,6 @@ export class ReportService {
       expenseChangePct =
         Math.round(((totalExpense - prevMonthExpense) / prevMonthExpense) * 1000) / 10;
     }
-
-    const breakdownRows = await this.driver.query<BreakdownRow>(
-      `SELECT
-        c.id AS category_id,
-        c.name AS category_name,
-        c.icon AS category_icon,
-        c.color AS category_color,
-        SUM(t.amount) AS amount
-       FROM transactions t
-       JOIN categories c ON c.id = t.category_id
-       WHERE substr(t.tx_date, 1, 7) = ? AND t.type = 'EXPENSE'
-       GROUP BY c.id, c.name, c.icon, c.color
-       ORDER BY amount DESC, c.sort_order ASC`,
-      [monthKey]
-    );
 
     const categoryBreakdown: CategoryBreakdownItem[] = breakdownRows.map((row) => {
       const amount = Number(row.amount);
@@ -147,46 +146,74 @@ export class ReportService {
     });
   }
 
-  async getCeoReportCard(monthKey: string): Promise<CeoReportCard> {
-    const monthly = await this.getMonthlyReport(monthKey);
-
-    const [activityRows, budgetRows, goalRows] = await Promise.all([
+  async getCeoReportCard(
+    monthKey: string,
+    preloaded?: {
+      monthly?: MonthlyReport;
+      budgets?: MonthlyBudgetItem[];
+      savingGoals?: SavingGoalView[];
+    }
+  ): Promise<CeoReportCard> {
+    const [monthly, activityRows, budgetSummary, goalSummary] = await Promise.all([
+      preloaded?.monthly ? Promise.resolve(preloaded.monthly) : this.getMonthlyReport(monthKey),
       this.driver.query<{ tx_count: number; active_days: number }>(
         `SELECT COUNT(*) AS tx_count, COUNT(DISTINCT tx_date) AS active_days
          FROM transactions
          WHERE substr(tx_date, 1, 7) = ?`,
         [monthKey]
       ),
-      this.driver.query<{ limit_amount: number; spent: number }>(
-        `SELECT
-          b.limit_amount,
-          COALESCE(SUM(t.amount), 0) AS spent
-         FROM budgets b
-         LEFT JOIN transactions t
-           ON t.category_id = b.category_id
-          AND t.type = 'EXPENSE'
-          AND substr(t.tx_date, 1, 7) = b.month_key
-         WHERE b.month_key = ?
-         GROUP BY b.id, b.limit_amount`,
-        [monthKey]
-      ),
-      this.driver.query<{ current_amount: number; target_amount: number }>(
-        'SELECT current_amount, target_amount FROM saving_goals WHERE is_archived = 0'
-      ),
+      preloaded?.budgets
+        ? Promise.resolve({
+            total: preloaded.budgets.length,
+            within: preloaded.budgets.filter((b) => b.spentAmount <= b.limitAmount).length,
+          })
+        : this.driver
+            .query<{ limit_amount: number; spent: number }>(
+              `SELECT
+                b.limit_amount,
+                COALESCE(SUM(t.amount), 0) AS spent
+               FROM budgets b
+               LEFT JOIN transactions t
+                 ON t.category_id = b.category_id
+                AND t.type = 'EXPENSE'
+                AND substr(t.tx_date, 1, 7) = b.month_key
+               WHERE b.month_key = ?
+               GROUP BY b.id, b.limit_amount`,
+              [monthKey]
+            )
+            .then((rows) => ({
+              total: rows.length,
+              within: rows.filter((b) => Number(b.spent) <= Number(b.limit_amount)).length,
+            })),
+      preloaded?.savingGoals
+        ? Promise.resolve({
+            activeCount: preloaded.savingGoals.length,
+            completedCount: preloaded.savingGoals.filter(
+              (g) => g.currentAmount >= g.targetAmount
+            ).length,
+            totalSaved: preloaded.savingGoals.reduce((acc, g) => acc + g.currentAmount, 0),
+          })
+        : this.driver
+            .query<{ current_amount: number; target_amount: number }>(
+              'SELECT current_amount, target_amount FROM saving_goals WHERE is_archived = 0'
+            )
+            .then((rows) => ({
+              activeCount: rows.length,
+              completedCount: rows.filter(
+                (g) => Number(g.current_amount) >= Number(g.target_amount)
+              ).length,
+              totalSaved: rows.reduce((acc, g) => acc + Number(g.current_amount), 0),
+            })),
     ]);
 
     const txCount = Number(activityRows[0]?.tx_count ?? 0);
     const activeDaysCount = Number(activityRows[0]?.active_days ?? 0);
-    const budgetsTotal = budgetRows.length;
-    const budgetsWithinLimit = budgetRows.filter(
-      (b) => Number(b.spent) <= Number(b.limit_amount)
-    ).length;
+    const budgetsTotal = budgetSummary.total;
+    const budgetsWithinLimit = budgetSummary.within;
 
-    const activeGoalsCount = goalRows.length;
-    const completedGoalsCount = goalRows.filter(
-      (g) => Number(g.current_amount) >= Number(g.target_amount)
-    ).length;
-    const totalSavedInGoals = goalRows.reduce((acc, g) => acc + Number(g.current_amount), 0);
+    const activeGoalsCount = goalSummary.activeCount;
+    const completedGoalsCount = goalSummary.completedCount;
+    const totalSavedInGoals = goalSummary.totalSaved;
 
     const savingsRatePct =
       monthly.totalIncome > 0

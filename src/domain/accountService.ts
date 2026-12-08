@@ -1,5 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
-import type { AccountType, AccountWithBalance, TotalSummary } from './types';
+import type { AccountType, AccountWithBalance, DebtSummary, TotalSummary } from './types';
 
 interface AccountRow {
   id: string;
@@ -58,6 +58,34 @@ function mapAccountRow(row: AccountRow): AccountWithBalance {
   };
 }
 
+export function computeTotalSummary(
+  activeAccounts: AccountWithBalance[],
+  debtSummary: Pick<DebtSummary, 'totalReceivable' | 'totalPayable'>
+): TotalSummary {
+  let totalAssets = 0;
+  let cashBalance = 0;
+  let digitalBalance = 0;
+
+  for (const acc of activeAccounts) {
+    totalAssets += acc.balance;
+    if (acc.type === 'CASH') {
+      cashBalance += acc.balance;
+    } else {
+      digitalBalance += acc.balance;
+    }
+  }
+
+  const netWorth = totalAssets + debtSummary.totalReceivable - debtSummary.totalPayable;
+  return {
+    totalAssets,
+    cashBalance,
+    digitalBalance,
+    totalReceivable: debtSummary.totalReceivable,
+    totalPayable: debtSummary.totalPayable,
+    netWorth,
+  };
+}
+
 export class AccountService {
   constructor(private driver: ISqliteDriver) {}
 
@@ -110,15 +138,7 @@ export class AccountService {
       else if (row.type === 'BORROW') totalPayable = Number(row.rem ?? 0);
     }
 
-    const netWorth = totalAssets + totalReceivable - totalPayable;
-    return {
-      totalAssets,
-      cashBalance,
-      digitalBalance,
-      totalReceivable,
-      totalPayable,
-      netWorth,
-    };
+    return computeTotalSummary(activeAccounts, { totalReceivable, totalPayable });
   }
 
   async createAccount(input: {

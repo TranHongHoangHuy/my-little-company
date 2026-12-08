@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import pkg from '../../../package.json';
 import { SettingsScreen } from '../../components/settings/SettingsScreen';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -23,8 +24,8 @@ describe('v1.8 Android Compliance, Legal UI & Back Navigation', () => {
     await useAppStore.getState().closeAppDb();
   });
 
-  it('keeps APP_VERSION synchronized with package.json (1.8.0)', () => {
-    expect(APP_VERSION).toBe('1.8.0');
+  it('keeps APP_VERSION synchronized with package.json', () => {
+    expect(APP_VERSION).toBe(pkg.version);
   });
 
   it('handles hardware back press priority chain and double-press-to-exit window cleanly', () => {
@@ -170,7 +171,7 @@ describe('v1.8 Android Compliance, Legal UI & Back Navigation', () => {
     render(<SettingsScreen />);
 
     expect(screen.getByTestId('settings-legal-card')).toBeInTheDocument();
-    expect(screen.getByText(/v1\.8\.0/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`v${pkg.version.replace(/\./g, '\\.')}`))).toBeInTheDocument();
 
     // Open Privacy Policy modal
     fireEvent.click(screen.getByTestId('open-privacy-policy-btn'));

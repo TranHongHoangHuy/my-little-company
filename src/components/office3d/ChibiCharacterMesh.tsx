@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import * as THREE from 'three';
 import type { StaffAccessory } from '../../domain/types';
 import { sampleCharacterPose } from '../../simulation/animator';
@@ -48,7 +48,7 @@ function hashAgentSeed(id: string): number {
   return hash / 100;
 }
 
-export function ChibiCharacterMesh({
+export const ChibiCharacterMesh = memo(function ChibiCharacterMesh({
   agent,
   uniformExec = false,
   customAccessory = null,
@@ -528,4 +528,4 @@ export function ChibiCharacterMesh({
       </group>
     </group>
   );
-}
+});

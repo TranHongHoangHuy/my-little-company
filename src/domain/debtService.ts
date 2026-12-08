@@ -77,6 +77,34 @@ function mapDebtRow(row: DebtRow, todayIso: string): DebtView {
   };
 }
 
+export function summarizeDebts(list: DebtView[]): DebtSummary {
+  let totalReceivable = 0;
+  let totalPayable = 0;
+  let activeLendCount = 0;
+  let activeBorrowCount = 0;
+  let overdueCount = 0;
+
+  for (const d of list) {
+    if (d.isSettled) continue;
+    if (d.type === 'LEND') {
+      totalReceivable += d.remainingAmount;
+      activeLendCount += 1;
+    } else {
+      totalPayable += d.remainingAmount;
+      activeBorrowCount += 1;
+    }
+    if (d.isOverdue) overdueCount += 1;
+  }
+
+  return {
+    totalReceivable,
+    totalPayable,
+    activeLendCount,
+    activeBorrowCount,
+    overdueCount,
+  };
+}
+
 export class DebtService {
   constructor(
     private driver: ISqliteDriver,
@@ -125,31 +153,7 @@ export class DebtService {
 
   async getSummary(todayIso: string = getTodayIsoDate()): Promise<DebtSummary> {
     const list = await this.listDebts(false, todayIso);
-    let totalReceivable = 0;
-    let totalPayable = 0;
-    let activeLendCount = 0;
-    let activeBorrowCount = 0;
-    let overdueCount = 0;
-
-    for (const d of list) {
-      if (d.isSettled) continue;
-      if (d.type === 'LEND') {
-        totalReceivable += d.remainingAmount;
-        activeLendCount += 1;
-      } else {
-        totalPayable += d.remainingAmount;
-        activeBorrowCount += 1;
-      }
-      if (d.isOverdue) overdueCount += 1;
-    }
-
-    return {
-      totalReceivable,
-      totalPayable,
-      activeLendCount,
-      activeBorrowCount,
-      overdueCount,
-    };
+    return summarizeDebts(list);
   }
 
   async listRepayments(debtId: string): Promise<DebtRepaymentRecord[]> {

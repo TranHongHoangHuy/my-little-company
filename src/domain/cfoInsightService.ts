@@ -13,7 +13,14 @@ import {
   isValidIsoDate,
   isValidMonthKey,
 } from './formatters';
-import type { CfoAdvisoryItem, CfoInsightSummary } from './types';
+import type {
+  AccountWithBalance,
+  CfoAdvisoryItem,
+  CfoInsightSummary,
+  MonthlyBudgetItem,
+  MonthlyReport,
+  RecurringTemplateView,
+} from './types';
 
 interface CategorySumRow {
   category_id: string;
@@ -30,7 +37,13 @@ export class CfoInsightService {
 
   async getMonthlyInsight(
     monthKey: string,
-    todayIso: string = getTodayIsoDate()
+    todayIso: string = getTodayIsoDate(),
+    preloaded?: {
+      activeAccounts?: AccountWithBalance[];
+      monthlyReport?: MonthlyReport;
+      budgets?: MonthlyBudgetItem[];
+      recurringTemplates?: RecurringTemplateView[];
+    }
   ): Promise<CfoInsightSummary> {
     if (!isValidMonthKey(monthKey)) {
       throw new Error(`Tháng phân tích không hợp lệ: ${monthKey}`);
@@ -58,57 +71,85 @@ export class CfoInsightService {
     const prev2 = getPreviousMonthKey(prev1);
     const prev3 = getPreviousMonthKey(prev2);
 
-    const [
-      monthSummaryRows,
-      budgetRows,
-      recurringRows,
-      activeAccounts,
-      catHistoryRows,
-    ] = await Promise.all([
-      this.driver.query<{ type: string; total: number }>(
-        `SELECT type, COALESCE(SUM(amount), 0) AS total
-         FROM transactions
-         WHERE substr(tx_date, 1, 7) = ? AND type IN ('INCOME', 'EXPENSE')
-         GROUP BY type`,
-        [monthKey]
-      ),
-      this.driver.query<{ total_limit: number }>(
-        'SELECT COALESCE(SUM(limit_amount), 0) AS total_limit FROM budgets WHERE month_key = ?',
-        [monthKey]
-      ),
-      this.driver.query<{ type: string; total: number }>(
-        `SELECT type, COALESCE(SUM(amount), 0) AS total
-         FROM recurring_templates
-         WHERE is_active = 1 AND substr(next_due_date, 1, 7) = ? AND next_due_date >= ?
-         GROUP BY type`,
-        [monthKey, todayIso]
-      ),
-      this.accounts.listAccounts(false),
-      this.driver.query<CategorySumRow>(
-        `SELECT t.category_id, c.name AS category_name, substr(t.tx_date, 1, 7) AS month_key, COALESCE(SUM(t.amount), 0) AS total
-         FROM transactions t
-         JOIN categories c ON c.id = t.category_id
-         WHERE t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) IN (?, ?, ?, ?)
-         GROUP BY t.category_id, substr(t.tx_date, 1, 7)`,
-        [monthKey, prev1, prev2, prev3]
-      ),
-    ]);
+    const [monthTotals, totalBudgetLimit, recurringTotals, activeAccounts, catHistoryRows] =
+      await Promise.all([
+        preloaded?.monthlyReport
+          ? Promise.resolve({
+              income: preloaded.monthlyReport.totalIncome,
+              expense: preloaded.monthlyReport.totalExpense,
+            })
+          : this.driver
+              .query<{ type: string; total: number }>(
+                `SELECT type, COALESCE(SUM(amount), 0) AS total
+                 FROM transactions
+                 WHERE substr(tx_date, 1, 7) = ? AND type IN ('INCOME', 'EXPENSE')
+                 GROUP BY type`,
+                [monthKey]
+              )
+              .then((rows) => {
+                let inc = 0;
+                let exp = 0;
+                for (const r of rows) {
+                  if (r.type === 'INCOME') inc = Number(r.total ?? 0);
+                  else if (r.type === 'EXPENSE') exp = Number(r.total ?? 0);
+                }
+                return { income: inc, expense: exp };
+              }),
+        preloaded?.budgets
+          ? Promise.resolve(preloaded.budgets.reduce((sum, b) => sum + b.limitAmount, 0))
+          : this.driver
+              .query<{ total_limit: number }>(
+                'SELECT COALESCE(SUM(limit_amount), 0) AS total_limit FROM budgets WHERE month_key = ?',
+                [monthKey]
+              )
+              .then((rows) => Number(rows[0]?.total_limit ?? 0)),
+        preloaded?.recurringTemplates
+          ? Promise.resolve(
+              preloaded.recurringTemplates.reduce(
+                (acc, r) => {
+                  if (r.isActive && r.nextDueDate.slice(0, 7) === monthKey && r.nextDueDate >= todayIso) {
+                    if (r.type === 'EXPENSE') acc.expense += r.amount;
+                    else if (r.type === 'INCOME') acc.income += r.amount;
+                  }
+                  return acc;
+                },
+                { expense: 0, income: 0 }
+              )
+            )
+          : this.driver
+              .query<{ type: string; total: number }>(
+                `SELECT type, COALESCE(SUM(amount), 0) AS total
+                 FROM recurring_templates
+                 WHERE is_active = 1 AND substr(next_due_date, 1, 7) = ? AND next_due_date >= ?
+                 GROUP BY type`,
+                [monthKey, todayIso]
+              )
+              .then((rows) => {
+                let expense = 0;
+                let income = 0;
+                for (const r of rows) {
+                  if (r.type === 'EXPENSE') expense = Number(r.total ?? 0);
+                  else if (r.type === 'INCOME') income = Number(r.total ?? 0);
+                }
+                return { expense, income };
+              }),
+        preloaded?.activeAccounts
+          ? Promise.resolve(preloaded.activeAccounts)
+          : this.accounts.listAccounts(false),
+        this.driver.query<CategorySumRow>(
+          `SELECT t.category_id, c.name AS category_name, substr(t.tx_date, 1, 7) AS month_key, COALESCE(SUM(t.amount), 0) AS total
+           FROM transactions t
+           JOIN categories c ON c.id = t.category_id
+           WHERE t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) IN (?, ?, ?, ?)
+           GROUP BY t.category_id, substr(t.tx_date, 1, 7)`,
+          [monthKey, prev1, prev2, prev3]
+        ),
+      ]);
 
-    let monthIncome = 0;
-    let monthExpense = 0;
-    for (const r of monthSummaryRows) {
-      if (r.type === 'INCOME') monthIncome = Number(r.total ?? 0);
-      else if (r.type === 'EXPENSE') monthExpense = Number(r.total ?? 0);
-    }
-
-    let upcomingRecurringExpense = 0;
-    let upcomingRecurringIncome = 0;
-    for (const r of recurringRows) {
-      if (r.type === 'EXPENSE') upcomingRecurringExpense = Number(r.total ?? 0);
-      else if (r.type === 'INCOME') upcomingRecurringIncome = Number(r.total ?? 0);
-    }
-
-    const totalBudgetLimit = Number(budgetRows[0]?.total_limit ?? 0);
+    const monthIncome = monthTotals.income;
+    const monthExpense = monthTotals.expense;
+    const upcomingRecurringExpense = recurringTotals.expense;
+    const upcomingRecurringIncome = recurringTotals.income;
     const totalAvailableWallets = activeAccounts.reduce(
       (sum, acc) => sum + Math.max(0, acc.availableBalance ?? acc.balance),
       0

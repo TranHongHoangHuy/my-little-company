@@ -2,7 +2,13 @@ import type { ISqliteDriver } from '../db/types';
 import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
 import { getIsoWeekInfo, getTodayIsoDate, isValidIsoDate } from './formatters';
-import type { QuestFrequency, QuestItemView, RewardOutcome } from './types';
+import type {
+  CompanyState,
+  MonthlyBudgetItem,
+  QuestFrequency,
+  QuestItemView,
+  RewardOutcome,
+} from './types';
 
 interface QuestDefinition {
   key: string;
@@ -83,63 +89,80 @@ export class QuestService {
     private progression: CompanyProgressionService
   ) {}
 
-  async listQuests(todayIso: string = getTodayIsoDate()): Promise<QuestItemView[]> {
+  async listQuests(
+    todayIso: string = getTodayIsoDate(),
+    preloaded?: {
+      companyState?: CompanyState;
+      monthBudgets?: MonthlyBudgetItem[];
+      monthBudgetsKey?: string;
+    }
+  ): Promise<QuestItemView[]> {
     if (!isValidIsoDate(todayIso)) {
       throw new Error(`Ngày nhiệm vụ không hợp lệ: ${todayIso}`);
     }
 
     const weekInfo = getIsoWeekInfo(todayIso);
     const monthKey = todayIso.slice(0, 7);
+    const minDate = todayIso < weekInfo.startDate ? todayIso : weekInfo.startDate;
+    const maxDate = todayIso > weekInfo.endDate ? todayIso : weekInfo.endDate;
+    const hasPreloadedBudgets =
+      preloaded?.monthBudgets !== undefined && preloaded?.monthBudgetsKey === monthKey;
 
-    const [
-      dailyRows,
-      dailyNoteRows,
-      weeklyTxRows,
-      companyState,
-      budgetRows,
-      claimedRows,
-    ] = await Promise.all([
-      this.driver.query<{ cnt: number }>(
-        'SELECT COUNT(*) AS cnt FROM transactions WHERE tx_date = ?',
-        [todayIso]
-      ),
-      this.driver.query<{ cnt: number }>(
-        "SELECT COUNT(*) AS cnt FROM transactions WHERE tx_date = ? AND TRIM(note) != ''",
-        [todayIso]
-      ),
-      this.driver.query<{ cnt: number }>(
-        'SELECT COUNT(*) AS cnt FROM transactions WHERE tx_date >= ? AND tx_date <= ?',
-        [weekInfo.startDate, weekInfo.endDate]
-      ),
-      this.progression.getState(),
+    const [txCountsRows, companyState, budgetOk, claimedRows] = await Promise.all([
       this.driver.query<{
-        limit_amount: number;
-        spent_amount: number;
+        daily_cnt: number;
+        daily_note_cnt: number;
+        weekly_cnt: number;
       }>(
-        `SELECT b.limit_amount,
-          COALESCE((
-            SELECT SUM(t.amount) FROM transactions t
-            WHERE t.category_id = b.category_id AND t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) = b.month_key
-          ), 0) AS spent_amount
-         FROM budgets b
-         WHERE b.month_key = ?`,
-        [monthKey]
+        `SELECT
+          COALESCE(SUM(CASE WHEN tx_date = ? THEN 1 ELSE 0 END), 0) AS daily_cnt,
+          COALESCE(SUM(CASE WHEN tx_date = ? AND TRIM(note) != '' THEN 1 ELSE 0 END), 0) AS daily_note_cnt,
+          COALESCE(SUM(CASE WHEN tx_date >= ? AND tx_date <= ? THEN 1 ELSE 0 END), 0) AS weekly_cnt
+         FROM transactions
+         WHERE tx_date >= ? AND tx_date <= ?`,
+        [todayIso, todayIso, weekInfo.startDate, weekInfo.endDate, minDate, maxDate]
       ),
+      preloaded?.companyState
+        ? Promise.resolve(preloaded.companyState)
+        : this.progression.getState(),
+      hasPreloadedBudgets
+        ? Promise.resolve(
+            preloaded!.monthBudgets!.length > 0 &&
+              preloaded!.monthBudgets!.every((b) => b.spentAmount <= b.limitAmount)
+              ? 1
+              : 0
+          )
+        : this.driver
+            .query<{
+              limit_amount: number;
+              spent_amount: number;
+            }>(
+              `SELECT b.limit_amount,
+                COALESCE((
+                  SELECT SUM(t.amount) FROM transactions t
+                  WHERE t.category_id = b.category_id AND t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) = b.month_key
+                ), 0) AS spent_amount
+               FROM budgets b
+               WHERE b.month_key = ?`,
+              [monthKey]
+            )
+            .then((rows) =>
+              rows.length > 0 &&
+              rows.every((b) => Number(b.spent_amount) <= Number(b.limit_amount))
+                ? 1
+                : 0
+            ),
       this.driver.query<ClaimedRow>(
         'SELECT quest_key, period_key, claimed FROM quests_progress WHERE period_key IN (?, ?)',
         [todayIso, weekInfo.weekKey]
       ),
     ]);
 
-    const dailyTxCount = Number(dailyRows[0]?.cnt ?? 0);
-    const dailyNoteCount = Number(dailyNoteRows[0]?.cnt ?? 0);
-    const weeklyTxCount = Number(weeklyTxRows[0]?.cnt ?? 0);
+    const countsRow = txCountsRows[0];
+    const dailyTxCount = Number(countsRow?.daily_cnt ?? 0);
+    const dailyNoteCount = Number(countsRow?.daily_note_cnt ?? 0);
+    const weeklyTxCount = Number(countsRow?.weekly_cnt ?? 0);
     const streakDays = companyState.streakDays;
-    const budgetOk =
-      budgetRows.length > 0 &&
-      budgetRows.every((b) => Number(b.spent_amount) <= Number(b.limit_amount))
-        ? 1
-        : 0;
 
     const claimedMap = new Map(
       claimedRows.map((r) => [`${r.quest_key}::${r.period_key}`, Number(r.claimed) === 1])

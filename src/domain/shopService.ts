@@ -1,7 +1,7 @@
 import type { ISqliteDriver } from '../db/types';
 import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
-import type { OfficeModifiers, ShopCatalogItem, ShopItemView } from './types';
+import type { CompanyState, OfficeModifiers, ShopCatalogItem, ShopItemView } from './types';
 
 export const SHOP_CATALOG: readonly ShopCatalogItem[] = [
   {
@@ -211,15 +211,38 @@ interface UnlockedRow {
   equipped: number;
 }
 
+export function computeOfficeModifiersFromItems(
+  baseMaxStaff: number,
+  items: Pick<ShopItemView, 'id' | 'equipped' | 'staffBonus' | 'speedBonus'>[]
+): OfficeModifiers {
+  const equippedItemIds: string[] = [];
+  let extraStaff = 0;
+  let speedSum = 0;
+
+  for (const item of items) {
+    if (item.equipped) {
+      equippedItemIds.push(item.id);
+      extraStaff += item.staffBonus;
+      speedSum += item.speedBonus;
+    }
+  }
+
+  return {
+    equippedItemIds,
+    effectiveMaxStaff: Math.min(10, baseMaxStaff + extraStaff),
+    equipmentSpeedFactor: 1 + Math.min(0.55, speedSum),
+  };
+}
+
 export class ShopService {
   constructor(
     private driver: ISqliteDriver,
     private progression: CompanyProgressionService
   ) {}
 
-  async listItems(): Promise<ShopItemView[]> {
+  async listItems(preloadedCompany?: CompanyState): Promise<ShopItemView[]> {
     const [company, unlockedRows] = await Promise.all([
-      this.progression.getState(),
+      preloadedCompany ? Promise.resolve(preloadedCompany) : this.progression.getState(),
       this.driver.query<UnlockedRow>('SELECT item_id, equipped FROM unlocked_items'),
     ]);
 

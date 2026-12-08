@@ -1,7 +1,7 @@
 import type { ISqliteDriver } from '../db/types';
 import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
-import type { AchievementView, RewardOutcome } from './types';
+import type { AchievementView, CompanyState, RewardOutcome } from './types';
 
 interface AchievementDefinition {
   id: string;
@@ -118,41 +118,42 @@ export class AchievementService {
     private progression: CompanyProgressionService
   ) {}
 
-  async listAchievements(): Promise<AchievementView[]> {
-    const [
-      txCountRows,
-      companyState,
-      budgetCountRows,
-      goalCountRows,
-      goalDoneCountRows,
-      recurringCountRows,
-      shopCountRows,
-      unlockedRows,
-    ] = await Promise.all([
-      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM transactions'),
-      this.progression.getState(),
-      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM budgets'),
-      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM saving_goals'),
-      this.driver.query<{ cnt: number }>(
-        'SELECT COUNT(*) AS cnt FROM saving_goals WHERE completed_at IS NOT NULL OR current_amount >= target_amount'
+  async listAchievements(preloadedCompanyState?: CompanyState): Promise<AchievementView[]> {
+    const [scalarRows, companyState, unlockedRows] = await Promise.all([
+      this.driver.query<{
+        tx_cnt: number;
+        budget_cnt: number;
+        goal_cnt: number;
+        goal_done_cnt: number;
+        recurring_cnt: number;
+        shop_cnt: number;
+      }>(
+        `SELECT
+          (SELECT COUNT(*) FROM transactions) AS tx_cnt,
+          (SELECT COUNT(*) FROM budgets) AS budget_cnt,
+          (SELECT COUNT(*) FROM saving_goals) AS goal_cnt,
+          (SELECT COUNT(*) FROM saving_goals WHERE completed_at IS NOT NULL OR current_amount >= target_amount) AS goal_done_cnt,
+          (SELECT COUNT(*) FROM recurring_templates) AS recurring_cnt,
+          (SELECT COUNT(*) FROM unlocked_items) AS shop_cnt`
       ),
-      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM recurring_templates'),
-      this.driver.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM unlocked_items'),
+      preloadedCompanyState ? Promise.resolve(preloadedCompanyState) : this.progression.getState(),
       this.driver.query<UnlockedAchievementRow>(
         'SELECT achievement_id, unlocked_at, claimed FROM achievements_unlocked'
       ),
     ]);
 
+    const counts = scalarRows[0];
+    const txCount = Number(counts?.tx_cnt ?? 0);
     const liveProgressById: Record<string, number> = {
-      ach_first_tx: Number(txCountRows[0]?.cnt ?? 0),
-      ach_tx_25: Number(txCountRows[0]?.cnt ?? 0),
+      ach_first_tx: txCount,
+      ach_tx_25: txCount,
       ach_streak_3: companyState.streakDays,
       ach_streak_7: companyState.streakDays,
-      ach_first_budget: Number(budgetCountRows[0]?.cnt ?? 0),
-      ach_first_goal: Number(goalCountRows[0]?.cnt ?? 0),
-      ach_goal_100: Number(goalDoneCountRows[0]?.cnt ?? 0),
-      ach_recurring_1: Number(recurringCountRows[0]?.cnt ?? 0),
-      ach_shop_3: Number(shopCountRows[0]?.cnt ?? 0),
+      ach_first_budget: Number(counts?.budget_cnt ?? 0),
+      ach_first_goal: Number(counts?.goal_cnt ?? 0),
+      ach_goal_100: Number(counts?.goal_done_cnt ?? 0),
+      ach_recurring_1: Number(counts?.recurring_cnt ?? 0),
+      ach_shop_3: Number(counts?.shop_cnt ?? 0),
       ach_level_5: companyState.level,
     };
 

@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { OfficeTierLayout } from '../../simulation/officeLayout';
 import {
@@ -43,7 +43,7 @@ const CASH_SLOTS: ReadonlyArray<{ x: number; y: number; z: number }> = (() => {
   return slots;
 })();
 
-export function OfficeRoomsMesh({
+export const OfficeRoomsMesh = memo(function OfficeRoomsMesh({
   world,
   layout,
   lightingPreset = 'DAY',
@@ -1568,7 +1568,7 @@ export function OfficeRoomsMesh({
       )}
     </group>
   );
-}
+});
 
 function SwivelChair({
   position,

@@ -48,6 +48,15 @@ export class SettingsService {
   constructor(private driver: ISqliteDriver) {}
 
   async getSettings(): Promise<AppSettingsState> {
+    const { settings } = await this.getSettingsWithPin();
+    return settings;
+  }
+
+  async getSettingsWithPin(): Promise<{
+    settings: AppSettingsState;
+    pinEnabled: boolean;
+    pinLength: number;
+  }> {
     const rows = await this.driver.query<{ key: string; value: string }>(
       'SELECT key, value FROM app_settings'
     );
@@ -58,18 +67,25 @@ export class SettingsService {
       map.get('graphics_quality'),
       map.get('battery_saver') === 'true'
     );
+    const rawPinHash = map.get('pin_hash') ?? '';
+    const rawPinLen = Number(map.get('pin_length') ?? 4);
+    const pinLength = rawPinLen >= 4 && rawPinLen <= 6 ? rawPinLen : 4;
     return {
-      hideBalance: map.get('hide_balance') === 'true',
-      sfxEnabled: map.get('sfx_enabled') !== 'false',
-      bgmEnabled: map.get('bgm_enabled') !== 'false',
-      batterySaver: graphicsQuality === 'LOW',
-      graphicsQuality,
-      lightingMode: parseLightingMode(map.get('lighting_mode')),
-      language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
-      currency: isValidCurrencyCode(rawCur) ? rawCur : 'VND',
-      lastAccountId: map.get('last_account_id') ?? 'acc_cash',
-      lastExpenseCategoryId: map.get('last_expense_category_id') ?? 'cat_exp_food',
-      lastIncomeCategoryId: map.get('last_income_category_id') ?? 'cat_inc_salary',
+      settings: {
+        hideBalance: map.get('hide_balance') === 'true',
+        sfxEnabled: map.get('sfx_enabled') !== 'false',
+        bgmEnabled: map.get('bgm_enabled') !== 'false',
+        batterySaver: graphicsQuality === 'LOW',
+        graphicsQuality,
+        lightingMode: parseLightingMode(map.get('lighting_mode')),
+        language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
+        currency: isValidCurrencyCode(rawCur) ? rawCur : 'VND',
+        lastAccountId: map.get('last_account_id') ?? 'acc_cash',
+        lastExpenseCategoryId: map.get('last_expense_category_id') ?? 'cat_exp_food',
+        lastIncomeCategoryId: map.get('last_income_category_id') ?? 'cat_inc_salary',
+      },
+      pinEnabled: rawPinHash.length > 0,
+      pinLength,
     };
   }
 
