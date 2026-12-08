@@ -38,6 +38,10 @@ import {
   type CurrencyCode,
   type LanguageCode,
 } from '../i18n';
+import {
+  cleanupOrphanReceiptFiles,
+  deleteReceiptFile,
+} from '../utils/receiptMedia';
 import type {
   AccountType,
   AccountWithBalance,
@@ -274,6 +278,7 @@ export interface AppStoreState {
   exportBackupJson: () => Promise<string>;
   restoreBackupJson: (jsonText: string) => Promise<{ accountCount: number; transactionCount: number }>;
   exportTransactionsCsv: () => Promise<string>;
+  cleanupOrphanReceipts: () => Promise<{ deletedCount: number; freedBytes: number }>;
   refreshAll: () => Promise<void>;
 
   switchCompany: (companyId: string) => Promise<void>;
@@ -972,9 +977,21 @@ export function createAppStore() {
       saveTransaction: async (input, editId) => {
         const svc = requireServices();
         const prevLevel = get().companyState?.level ?? 1;
+        const previousTx = editId ? await svc.ledger.getTransactionById(editId) : null;
         const saved = editId
           ? await svc.ledger.updateTransaction(editId, input)
           : await svc.ledger.createTransaction(input);
+
+        if (
+          previousTx?.receiptSource === 'CAMERA' &&
+          previousTx.receiptUri &&
+          previousTx.receiptUri !== saved.receiptUri
+        ) {
+          const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+          if (!activeUris.includes(previousTx.receiptUri)) {
+            await deleteReceiptFile(previousTx.receiptUri, 'CAMERA').catch(() => undefined);
+          }
+        }
 
         if (input.type === 'INCOME') soundManager.playCoinIn();
         else if (input.type === 'EXPENSE') soundManager.playPaperOut();
@@ -992,7 +1009,14 @@ export function createAppStore() {
 
       removeTransaction: async (id) => {
         const svc = requireServices();
+        const previousTx = await svc.ledger.getTransactionById(id);
         await svc.ledger.deleteTransaction(id);
+        if (previousTx?.receiptSource === 'CAMERA' && previousTx.receiptUri) {
+          const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+          if (!activeUris.includes(previousTx.receiptUri)) {
+            await deleteReceiptFile(previousTx.receiptUri, 'CAMERA').catch(() => undefined);
+          }
+        }
         soundManager.playTap();
         await loadAllData();
         set({ quickAddOpen: false, editingTransaction: null, quickAddPresetDate: null });
@@ -1282,6 +1306,12 @@ export function createAppStore() {
       exportTransactionsCsv: async () => {
         const svc = requireServices();
         return svc.backup.exportTransactionsCsv();
+      },
+
+      cleanupOrphanReceipts: async () => {
+        const svc = requireServices();
+        const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+        return cleanupOrphanReceiptFiles(activeUris);
       },
 
       switchCompany: async (companyId) => {

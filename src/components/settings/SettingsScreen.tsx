@@ -48,6 +48,7 @@ import { exportTextFile } from '../../utils/fileExport';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { RecurringManagerCard } from '../recurring/RecurringBannerAndModal';
 import { CategoryManagerCard } from './CategoryManagerCard';
+import { GeminiSettingsCard } from './GeminiSettingsCard';
 
 type PinModalMode = 'SETUP' | 'CHANGE' | 'DISABLE' | null;
 
@@ -823,6 +824,9 @@ export function SettingsScreen() {
             {t('settings.currencyDisclaimer')}
           </p>
         </div>
+
+        {/* AI Receipt Scan (Gemini BYOK) */}
+        <GeminiSettingsCard />
 
         {/* Legal & Privacy Card */}
         <div

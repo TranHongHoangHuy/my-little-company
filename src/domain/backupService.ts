@@ -2,7 +2,7 @@ import type { ISqliteDriver } from '../db/types';
 import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 
 export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
-export const BACKUP_SCHEMA_VERSION = 3;
+export const BACKUP_SCHEMA_VERSION = 4;
 
 interface BackupPayload {
   format: string;
@@ -39,6 +39,8 @@ interface BackupPayload {
     tx_date: string;
     note: string;
     search_text?: string;
+    receipt_uri?: string | null;
+    receipt_source?: string | null;
     created_at: string;
     updated_at: string;
   }>;
@@ -142,6 +144,10 @@ interface BackupPayload {
 
 const PIN_SETTING_KEYS = new Set(['pin_hash', 'pin_salt', 'pin_length']);
 
+function isExcludedSettingKey(key: string): boolean {
+  return PIN_SETTING_KEYS.has(key) || key.startsWith('gemini_');
+}
+
 function escapeCsvCell(raw: string | number | null | undefined, neutralizeFormula = false): string {
   let str = raw === null || raw === undefined ? '' : String(raw);
   if (neutralizeFormula && /^[=+\-@]/.test(str)) {
@@ -180,7 +186,7 @@ export class BackupService {
         'SELECT id, name, type, icon, color, is_default, sort_order, is_archived FROM categories ORDER BY type ASC, sort_order ASC'
       ),
       this.driver.query<BackupPayload['transactions'][number]>(
-        'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
+        'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
       ),
       this.driver.query<BackupPayload['budgets'][number]>(
         'SELECT id, category_id, month_key, limit_amount FROM budgets'
@@ -217,7 +223,7 @@ export class BackupService {
       ),
     ]);
 
-    const appSettings = settingsRows.filter((s) => !PIN_SETTING_KEYS.has(s.key));
+    const appSettings = settingsRows.filter((s) => !isExcludedSettingKey(s.key));
 
     const payload: BackupPayload = {
       format: BACKUP_FORMAT,
@@ -265,7 +271,10 @@ export class BackupService {
     const data = parsed as Partial<BackupPayload>;
     if (
       data.format !== BACKUP_FORMAT ||
-      (data.schemaVersion !== 1 && data.schemaVersion !== 2 && data.schemaVersion !== 3)
+      (data.schemaVersion !== 1 &&
+        data.schemaVersion !== 2 &&
+        data.schemaVersion !== 3 &&
+        data.schemaVersion !== 4)
     ) {
       throw new Error('Tệp sao lưu không phải định dạng hợp lệ của My Little Company');
     }
@@ -477,8 +486,8 @@ export class BackupService {
 
         await this.driver.run(
           `INSERT INTO transactions
-           (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             tx.id,
             tx.type,
@@ -489,6 +498,10 @@ export class BackupService {
             tx.tx_date,
             tx.note ?? '',
             computedSearch,
+            tx.receipt_uri ?? null,
+            tx.receipt_source === 'CAMERA' || tx.receipt_source === 'GALLERY'
+              ? tx.receipt_source
+              : null,
             tx.created_at ?? new Date().toISOString(),
             tx.updated_at ?? new Date().toISOString(),
           ]
@@ -636,7 +649,7 @@ export class BackupService {
       }
 
       for (const s of data.appSettings ?? []) {
-        if (!PIN_SETTING_KEYS.has(s.key)) {
+        if (!isExcludedSettingKey(s.key)) {
           await this.driver.run(
             'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
             [s.key, String(s.value)]

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, List, Search } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, List, Receipt, Search } from 'lucide-react';
 import {
   getNextMonthKey,
   getPreviousMonthKey,
   getTodayIsoDate,
 } from '../../domain/formatters';
+import type { TransactionRecord } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { ReceiptLightboxModal } from '../receipt/ReceiptLightboxModal';
 import { CalendarHeatmapView } from './CalendarHeatmapView';
 
 export function HistoryScreen() {
@@ -26,6 +28,7 @@ export function HistoryScreen() {
   const today = getTodayIsoDate();
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(today);
+  const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionRecord | null>(null);
   const [year, month] = selectedMonthKey.split('-');
 
   useEffect(() => {
@@ -153,6 +156,7 @@ export function HistoryScreen() {
             onSelectDate={setSelectedCalendarDate}
             onAddForDate={(isoDate) => openQuickAdd(null, isoDate)}
             onEditTx={(tx) => openQuickAdd(tx)}
+            onViewReceipt={(tx) => setViewingReceiptTx(tx)}
           />
         ) : historyGroups.length === 0 ? (
           <div className="rounded-3xl bg-white p-8 text-center ring-1 ring-slate-200">
@@ -209,33 +213,48 @@ export function HistoryScreen() {
                         : 'text-transfer';
 
                   return (
-                    <button
+                    <div
                       key={tx.id}
-                      type="button"
-                      onClick={() => openQuickAdd(tx)}
-                      className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition active:bg-slate-50"
+                      className="flex w-full items-center gap-2 px-3.5 py-2.5 transition active:bg-slate-50"
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                        <span
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-white"
-                          style={{ backgroundColor: badgeColor }}
-                        >
-                          <CategoryIcon
-                            name={isTransfer ? 'transfer' : tx.categoryIcon}
-                            className="h-4 w-4"
-                          />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-bold text-slate-900">{title}</p>
-                          <p className="truncate text-[11px] text-slate-500">
-                            {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
-                          </p>
+                      <button
+                        type="button"
+                        onClick={() => openQuickAdd(tx)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2.5 text-left"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <span
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-white"
+                            style={{ backgroundColor: badgeColor }}
+                          >
+                            <CategoryIcon
+                              name={isTransfer ? 'transfer' : tx.categoryIcon}
+                              className="h-4 w-4"
+                            />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-bold text-slate-900">{title}</p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      <span className={`shrink-0 text-xs font-bold ${amountTone}`}>
-                        {amountText}
-                      </span>
-                    </button>
+                        <span className={`shrink-0 text-xs font-bold ${amountTone}`}>
+                          {amountText}
+                        </span>
+                      </button>
+                      {tx.receiptUri && tx.receiptSource && (
+                        <button
+                          type="button"
+                          data-testid={`view-receipt-btn-${tx.id}`}
+                          aria-label={t('receipt.viewReceiptAria')}
+                          onClick={() => setViewingReceiptTx(tx)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-transfer ring-1 ring-blue-200/80 active:scale-95"
+                        >
+                          <Receipt className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -243,6 +262,14 @@ export function HistoryScreen() {
           ))
         )}
       </div>
+
+      {viewingReceiptTx?.receiptUri && viewingReceiptTx.receiptSource && (
+        <ReceiptLightboxModal
+          uri={viewingReceiptTx.receiptUri}
+          source={viewingReceiptTx.receiptSource}
+          onClose={() => setViewingReceiptTx(null)}
+        />
+      )}
     </section>
   );
 }

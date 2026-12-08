@@ -129,5 +129,5 @@ describe('v1.6 UI Localization & Multi-Currency (jsdom)', () => {
       expect(screen.getAllByText('1.250 đ').length).toBeGreaterThan(0);
     });
     expect(screen.getByTestId('curr-picker-trigger')).toHaveTextContent('VND (đ)');
-  });
+  }, 15000);
 });

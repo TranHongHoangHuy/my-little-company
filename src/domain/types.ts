@@ -1,6 +1,7 @@
 export type AccountType = 'CASH' | 'BANK' | 'EWALLET';
 export type CategoryType = 'INCOME' | 'EXPENSE';
 export type TransactionType = 'INCOME' | 'EXPENSE' | 'TRANSFER';
+export type ReceiptSource = 'CAMERA' | 'GALLERY';
 
 export interface Account {
   id: string;
@@ -56,6 +57,8 @@ export interface TransactionRecord {
   toAccountType: AccountType | null;
   txDate: string;
   note: string;
+  receiptUri?: string | null;
+  receiptSource?: ReceiptSource | null;
   createdAt: string;
   updatedAt: string;
 }

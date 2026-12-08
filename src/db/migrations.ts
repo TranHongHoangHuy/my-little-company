@@ -1,6 +1,6 @@
 import type { ISqliteDriver } from './types';
 
-export const LATEST_SCHEMA_VERSION = 3;
+export const LATEST_SCHEMA_VERSION = 4;
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -251,6 +251,25 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
       await driver.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [3, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 4) {
+    const txCols = await driver.query<{ name: string }>('PRAGMA table_info(transactions)');
+    const hasReceiptUri = txCols.some((c) => c.name === 'receipt_uri');
+    const hasReceiptSource = txCols.some((c) => c.name === 'receipt_source');
+
+    await driver.transaction(async () => {
+      if (!hasReceiptUri) {
+        await driver.exec('ALTER TABLE transactions ADD COLUMN receipt_uri TEXT NULL;');
+      }
+      if (!hasReceiptSource) {
+        await driver.exec('ALTER TABLE transactions ADD COLUMN receipt_source TEXT NULL;');
+      }
+      await driver.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [4, new Date().toISOString()]
       );
     });
   }

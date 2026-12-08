@@ -50,7 +50,7 @@ describe('v1.3 Part 1 & Part 2: SQLite v2, Categories, Saving Goals, Recurring, 
       'SELECT MAX(version) AS version FROM schema_migrations'
     );
     expect(Number(migRows[0]?.version)).toBe(LATEST_SCHEMA_VERSION);
-    expect(LATEST_SCHEMA_VERSION).toBe(3);
+    expect(LATEST_SCHEMA_VERSION).toBe(4);
 
     const created = await categories.createCategory({
       name: 'Thú cưng',
@@ -289,7 +289,7 @@ describe('v1.3 Part 1 & Part 2: SQLite v2, Categories, Saving Goals, Recurring, 
 
     const v2Json = await backup.exportBackupJson();
     const parsedV2 = JSON.parse(v2Json);
-    expect(parsedV2.schemaVersion).toBe(3);
+    expect(parsedV2.schemaVersion).toBe(4);
     expect(parsedV2.savingGoals).toHaveLength(1);
     expect(parsedV2.recurringTemplates).toHaveLength(1);
 

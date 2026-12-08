@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Plus, Receipt } from 'lucide-react';
 import { getTodayIsoDate } from '../../domain/formatters';
 import type { DailyTransactionGroup, TransactionRecord } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
@@ -12,6 +12,7 @@ interface CalendarHeatmapViewProps {
   onSelectDate: (isoDate: string) => void;
   onAddForDate: (isoDate: string) => void;
   onEditTx: (tx: TransactionRecord) => void;
+  onViewReceipt?: (tx: TransactionRecord) => void;
 }
 
 export function formatCompactAmount(amount: number, lang = 'vi'): string {
@@ -40,6 +41,7 @@ export function CalendarHeatmapView({
   onSelectDate,
   onAddForDate,
   onEditTx,
+  onViewReceipt,
 }: CalendarHeatmapViewProps) {
   const { t, language, formatMoney, localizeAccountName, localizeCategoryName } = useI18n();
   const today = getTodayIsoDate();
@@ -256,31 +258,46 @@ export function CalendarHeatmapView({
                     : 'text-transfer';
 
               return (
-                <button
+                <div
                   key={tx.id}
-                  type="button"
-                  onClick={() => onEditTx(tx)}
-                  className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition active:bg-slate-50"
+                  className="flex w-full items-center gap-2 px-3.5 py-2.5 transition active:bg-slate-50"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
-                      style={{ backgroundColor: badgeColor }}
-                    >
-                      <CategoryIcon
-                        name={isTransfer ? 'transfer' : tx.categoryIcon}
-                        className="h-4 w-4"
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold text-slate-900">{title}</p>
-                      <p className="truncate text-[11px] text-slate-500">
-                        {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
-                      </p>
+                  <button
+                    type="button"
+                    onClick={() => onEditTx(tx)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2.5 text-left"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white"
+                        style={{ backgroundColor: badgeColor }}
+                      >
+                        <CategoryIcon
+                          name={isTransfer ? 'transfer' : tx.categoryIcon}
+                          className="h-4 w-4"
+                        />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-slate-900">{title}</p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {tx.note ? `${tx.note} • ${srcAcc}` : srcAcc}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className={`shrink-0 text-xs font-bold ${amountTone}`}>{amountText}</span>
-                </button>
+                    <span className={`shrink-0 text-xs font-bold ${amountTone}`}>{amountText}</span>
+                  </button>
+                  {tx.receiptUri && tx.receiptSource && onViewReceipt && (
+                    <button
+                      type="button"
+                      data-testid={`cal-view-receipt-btn-${tx.id}`}
+                      aria-label={t('receipt.viewReceiptAria')}
+                      onClick={() => onViewReceipt(tx)}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-transfer ring-1 ring-blue-200/80 active:scale-95"
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

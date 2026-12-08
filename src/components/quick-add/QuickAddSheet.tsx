@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Delete,
+  Image as ImageIcon,
+  Loader2,
   Minus,
   Plus,
+  Receipt,
   Sparkles,
   Trash2,
   X,
@@ -15,14 +19,36 @@ import {
   formatNumberWithSep,
   getTodayIsoDate,
 } from '../../domain/formatters';
-import type { TransactionType } from '../../domain/types';
+import {
+  analyzeReceiptWithAutoFallback,
+  GeminiReceiptError,
+  getGeminiModelDisplayName,
+} from '../../domain/geminiReceiptService';
+import type { ReceiptSource, TransactionType } from '../../domain/types';
+import type { TranslationKey } from '../../i18n';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import {
+  captureReceiptPhoto,
+  deleteReceiptFile,
+  formatStorageBytes,
+  loadGeminiAiConfig,
+  markModelCooldown,
+  pickReceiptFromGallery,
+  readReceiptImage,
+  saveGeminiAiConfig,
+  type ReceiptCaptureResult,
+} from '../../utils/receiptMedia';
 import {
   CategoryIcon,
   CUSTOM_COLOR_OPTIONS,
   CUSTOM_ICON_OPTIONS,
 } from '../common/CategoryIcon';
+import { CameraPermissionGuideModal } from '../receipt/CameraPermissionGuideModal';
+import { GeminiGuideModal } from '../receipt/GeminiGuideModal';
+import { GeminiModelPickerModal } from '../receipt/GeminiModelPickerModal';
+import { ReceiptLightboxModal } from '../receipt/ReceiptLightboxModal';
+import { getGeminiErrorTranslationKey } from '../receipt/geminiErrorHelper';
 import {
   applyKeypadAction,
   createInitialKeypadState,
@@ -61,6 +87,7 @@ export function QuickAddSheet() {
   const getNoteSuggestions = useAppStore((s) => s.getNoteSuggestions);
   const {
     t,
+    language,
     currency,
     currencySpec,
     formatMoney,
@@ -85,6 +112,31 @@ export function QuickAddSheet() {
   const [newCatColor, setNewCatColor] = useState<string>(CUSTOM_COLOR_OPTIONS[0]);
   const [newCatIcon, setNewCatIcon] = useState<string>(CUSTOM_ICON_OPTIONS[8]);
 
+  const [receiptUri, setReceiptUri] = useState<string | null>(null);
+  const [receiptSource, setReceiptSource] = useState<ReceiptSource | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
+  const [receiptMimeType, setReceiptMimeType] = useState<string | null>(null);
+  const [receiptSizeBytes, setReceiptSizeBytes] = useState<number | undefined>(undefined);
+  const [autoScanOnAttach, setAutoScanOnAttach] = useState<boolean>(
+    () => loadGeminiAiConfig().autoScanOnAttach
+  );
+  const [aiScanning, setAiScanning] = useState(false);
+  const [switchingModelLabel, setSwitchingModelLabel] = useState<string | null>(null);
+  const [aiBanner, setAiBanner] = useState<{
+    tone: 'success' | 'warning' | 'error';
+    text: string;
+    action?: 'GUIDE' | 'MODEL_PICKER';
+  } | null>(null);
+  const [showGeminiGuide, setShowGeminiGuide] = useState(false);
+  const [showModelPicker, setShowModelPicker] = useState(false);
+  const [, setPickerRevision] = useState(0);
+  const [camPermGuide, setCamPermGuide] = useState<{ permanentlyDenied: boolean } | null>(null);
+  const [showLightbox, setShowLightbox] = useState(false);
+
+  const unsavedCameraUrisRef = useRef<Set<string>>(new Set());
+  const scanAbortRef = useRef<AbortController | null>(null);
+
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'EXPENSE'),
     [categories]
@@ -95,6 +147,15 @@ export function QuickAddSheet() {
   );
 
   useEffect(() => {
+    if (isOpen) return;
+    scanAbortRef.current?.abort();
+    for (const orphanUri of unsavedCameraUrisRef.current) {
+      void deleteReceiptFile(orphanUri, 'CAMERA').catch(() => undefined);
+    }
+    unsavedCameraUrisRef.current.clear();
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
     setConfirmDelete(false);
@@ -102,6 +163,15 @@ export function QuickAddSheet() {
     setShowNewCat(false);
     setNewCatName('');
     setShowMiniCalendar(false);
+    setAutoScanOnAttach(loadGeminiAiConfig().autoScanOnAttach);
+    setAiScanning(false);
+    setSwitchingModelLabel(null);
+    setAiBanner(null);
+    setShowGeminiGuide(false);
+    setShowModelPicker(false);
+    setCamPermGuide(null);
+    setShowLightbox(false);
+    unsavedCameraUrisRef.current.clear();
 
     if (editingTx) {
       setTxType(editingTx.type);
@@ -120,6 +190,12 @@ export function QuickAddSheet() {
       );
       setTxDate(editingTx.txDate);
       setNote(editingTx.note);
+      setReceiptUri(editingTx.receiptUri ?? null);
+      setReceiptSource(editingTx.receiptSource ?? null);
+      setReceiptPreviewUrl(null);
+      setReceiptBase64(null);
+      setReceiptMimeType(null);
+      setReceiptSizeBytes(undefined);
     } else {
       const defaultAcc =
         accounts.find((a) => a.id === settings.lastAccountId)?.id ??
@@ -134,8 +210,37 @@ export function QuickAddSheet() {
       setCategoryId(settings.lastExpenseCategoryId);
       setTxDate(presetDate ?? getTodayIsoDate());
       setNote('');
+      setReceiptUri(null);
+      setReceiptSource(null);
+      setReceiptPreviewUrl(null);
+      setReceiptBase64(null);
+      setReceiptMimeType(null);
+      setReceiptSizeBytes(undefined);
     }
   }, [isOpen, editingTx, presetDate, accounts, settings]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isOpen || !receiptUri || !receiptSource || receiptPreviewUrl) return;
+    void readReceiptImage(receiptUri, receiptSource, 600)
+      .then((res) => {
+        if (!active || res.missing || !res.dataUrl) return;
+        setReceiptPreviewUrl(res.dataUrl);
+        if (res.base64) setReceiptBase64(res.base64);
+        if (res.mimeType) setReceiptMimeType(res.mimeType);
+        if (typeof res.sizeBytes === 'number') setReceiptSizeBytes(res.sizeBytes);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, receiptUri, receiptSource, receiptPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      scanAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -156,6 +261,242 @@ export function QuickAddSheet() {
     () => (showMiniCalendar ? buildMonthCalendarCells(calendarMonthKey) : []),
     [showMiniCalendar, calendarMonthKey]
   );
+
+  const handleCloseSheet = useCallback(() => {
+    scanAbortRef.current?.abort();
+    for (const orphanUri of unsavedCameraUrisRef.current) {
+      void deleteReceiptFile(orphanUri, 'CAMERA').catch(() => undefined);
+    }
+    unsavedCameraUrisRef.current.clear();
+    closeQuickAdd();
+  }, [closeQuickAdd]);
+
+  const toggleAutoScanMode = () => {
+    const next = !autoScanOnAttach;
+    setAutoScanOnAttach(next);
+    saveGeminiAiConfig({ autoScanOnAttach: next });
+  };
+
+  const runAiScan = async (
+    base64Input: string | null = receiptBase64,
+    mimeInput: string | null = receiptMimeType
+  ) => {
+    const config = loadGeminiAiConfig();
+    if (!config.apiKey.trim()) {
+      setAiBanner({
+        tone: 'warning',
+        text: t('receipt.errMissingKey'),
+        action: 'GUIDE',
+      });
+      setShowGeminiGuide(true);
+      return;
+    }
+
+    let b64 = base64Input;
+    let mime = mimeInput || 'image/jpeg';
+    if (!b64 && receiptUri && receiptSource) {
+      const loaded = await readReceiptImage(receiptUri, receiptSource, 1280).catch(() => ({
+        missing: true as const,
+      }));
+      if (!loaded.missing && loaded.base64) {
+        b64 = loaded.base64;
+        mime = loaded.mimeType || mime;
+        setReceiptBase64(b64);
+        setReceiptMimeType(mime);
+        if (loaded.dataUrl) setReceiptPreviewUrl(loaded.dataUrl);
+      }
+    }
+    if (!b64) {
+      setAiBanner({ tone: 'error', text: t('receipt.errParse') });
+      return;
+    }
+
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    setAiScanning(true);
+    setSwitchingModelLabel(null);
+    setAiBanner(null);
+
+    try {
+      const result = await analyzeReceiptWithAutoFallback(
+        {
+          apiKey: config.apiKey,
+          model: config.model,
+          imageBase64: b64,
+          mimeType: mime,
+          categories,
+          currency,
+          language,
+          todayIso: getTodayIsoDate(),
+          autoFallback: config.autoFallback,
+          syncedModels: config.syncedModels,
+          modelCooldowns: config.modelCooldowns,
+          onModelCooldown: (modelId) => {
+            markModelCooldown(modelId);
+          },
+          onModelSwitch: (_fromId, toId) => {
+            setSwitchingModelLabel(getGeminiModelDisplayName(toId, config.syncedModels));
+          },
+        },
+        undefined,
+        controller.signal
+      );
+
+      setTxType(result.type);
+      if (result.amount && result.amount > 0) {
+        setCalcState(createInitialKeypadState(result.amount));
+      }
+      if (result.categoryId) {
+        setCategoryId(result.categoryId);
+      } else {
+        const fallbackList =
+          result.type === 'INCOME' ? incomeCategories : expenseCategories;
+        if (!fallbackList.some((c) => c.id === categoryId)) {
+          setCategoryId(fallbackList[0]?.id ?? '');
+        }
+      }
+      if (result.txDate) {
+        setTxDate(result.txDate);
+      }
+      if (result.note) {
+        setNote(result.note);
+      }
+
+      if (result.amount && result.amount > 0) {
+        const confLabel = t(
+          `receipt.confidence.${result.confidence}` as TranslationKey
+        );
+        if (result.switchedFromModel) {
+          setAiBanner({
+            tone: 'success',
+            text: t('receipt.aiSwitchedModelBanner', {
+              from: getGeminiModelDisplayName(result.switchedFromModel, config.syncedModels),
+              to: getGeminiModelDisplayName(result.usedModel, config.syncedModels),
+              confidence: confLabel,
+            }),
+          });
+        } else {
+          setAiBanner({
+            tone: 'success',
+            text: t('receipt.aiFilledBanner', { confidence: confLabel }),
+          });
+        }
+      } else {
+        setAiBanner({ tone: 'warning', text: t('receipt.aiPartialBanner') });
+      }
+    } catch (err) {
+      const code = err instanceof GeminiReceiptError ? err.code : 'UNKNOWN';
+      setAiBanner({
+        tone: code === 'ABORTED' ? 'warning' : 'error',
+        text: t(getGeminiErrorTranslationKey(code)),
+        action:
+          code === 'INVALID_KEY' || code === 'MISSING_KEY'
+            ? 'GUIDE'
+            : code === 'QUOTA_EXCEEDED' ||
+                code === 'MODEL_UNAVAILABLE' ||
+                code === 'SERVICE_OVERLOADED' ||
+                code === 'TIMEOUT'
+              ? 'MODEL_PICKER'
+              : undefined,
+      });
+    } finally {
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+      }
+      setSwitchingModelLabel(null);
+      setAiScanning(false);
+    }
+  };
+
+  const applyCapturedReceipt = async (res: ReceiptCaptureResult) => {
+    if (res.permissionDenied) {
+      setCamPermGuide({ permanentlyDenied: Boolean(res.permanentlyDenied) });
+      return;
+    }
+    if (res.cancelled || !res.uri || !res.source) return;
+
+    if (
+      receiptSource === 'CAMERA' &&
+      receiptUri &&
+      receiptUri !== res.uri &&
+      unsavedCameraUrisRef.current.has(receiptUri)
+    ) {
+      unsavedCameraUrisRef.current.delete(receiptUri);
+      void deleteReceiptFile(receiptUri, 'CAMERA').catch(() => undefined);
+    }
+
+    if (res.source === 'CAMERA') {
+      unsavedCameraUrisRef.current.add(res.uri);
+    }
+
+    const mime = res.mimeType || (res.source === 'CAMERA' ? 'image/webp' : 'image/jpeg');
+    const preview = res.base64 ? `data:${mime};base64,${res.base64}` : null;
+    const aiPayloadB64 = res.aiBase64 ?? res.base64 ?? null;
+    const aiPayloadMime = res.aiMimeType ?? mime;
+
+    setReceiptUri(res.uri);
+    setReceiptSource(res.source);
+    setReceiptPreviewUrl(preview);
+    setReceiptBase64(aiPayloadB64);
+    setReceiptMimeType(aiPayloadMime);
+    setReceiptSizeBytes(res.sizeBytes);
+    setShowLightbox(false);
+
+    if (!autoScanOnAttach) {
+      setAiBanner({ tone: 'warning', text: t('receipt.attachedManualBanner') });
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setAiBanner({ tone: 'warning', text: t('receipt.attachedOfflineBanner') });
+      return;
+    }
+
+    if (editingTx) {
+      setAiBanner({ tone: 'warning', text: t('receipt.attachedManualBanner') });
+      return;
+    }
+
+    if (aiPayloadB64) {
+      await runAiScan(aiPayloadB64, aiPayloadMime);
+    }
+  };
+
+  const handleCaptureCamera = async () => {
+    const config = loadGeminiAiConfig();
+    const res = await captureReceiptPhoto(config.compressionMode).catch(() => ({
+      cancelled: true as const,
+    }));
+    await applyCapturedReceipt(res);
+  };
+
+  const handlePickGallery = async () => {
+    const res = await pickReceiptFromGallery().catch(() => ({
+      cancelled: true as const,
+    }));
+    await applyCapturedReceipt(res);
+  };
+
+  const handleDetachReceipt = () => {
+    scanAbortRef.current?.abort();
+    if (
+      receiptSource === 'CAMERA' &&
+      receiptUri &&
+      unsavedCameraUrisRef.current.has(receiptUri)
+    ) {
+      unsavedCameraUrisRef.current.delete(receiptUri);
+      void deleteReceiptFile(receiptUri, 'CAMERA').catch(() => undefined);
+    }
+    setReceiptUri(null);
+    setReceiptSource(null);
+    setReceiptPreviewUrl(null);
+    setReceiptBase64(null);
+    setReceiptMimeType(null);
+    setReceiptSizeBytes(undefined);
+    setAiBanner(null);
+    setShowLightbox(false);
+  };
 
   if (!isOpen) return null;
 
@@ -203,6 +544,13 @@ export function QuickAddSheet() {
     }
     setSubmitting(true);
     setErrorMsg(null);
+    const savedNewCameraUri =
+      receiptSource === 'CAMERA' && receiptUri && unsavedCameraUrisRef.current.has(receiptUri)
+        ? receiptUri
+        : null;
+    if (savedNewCameraUri) {
+      unsavedCameraUrisRef.current.delete(savedNewCameraUri);
+    }
     try {
       await saveTransaction(
         {
@@ -213,10 +561,21 @@ export function QuickAddSheet() {
           toAccountId: txType === 'TRANSFER' ? toAccountId : null,
           txDate,
           note,
+          receiptUri,
+          receiptSource,
         },
         editingTx?.id
       );
+      for (const uri of unsavedCameraUrisRef.current) {
+        if (uri !== receiptUri) {
+          void deleteReceiptFile(uri, 'CAMERA').catch(() => undefined);
+        }
+      }
+      unsavedCameraUrisRef.current.clear();
     } catch (err) {
+      if (savedNewCameraUri) {
+        unsavedCameraUrisRef.current.add(savedNewCameraUri);
+      }
       setErrorMsg(err instanceof Error ? err.message : t('quickAdd.errSaveFailed'));
       setSubmitting(false);
     }
@@ -261,7 +620,7 @@ export function QuickAddSheet() {
       <button
         type="button"
         aria-label={t('app.close')}
-        onClick={closeQuickAdd}
+        onClick={handleCloseSheet}
         className="absolute inset-0 bg-slate-900/45 backdrop-blur-[1px]"
       />
 
@@ -308,7 +667,7 @@ export function QuickAddSheet() {
 
             <button
               type="button"
-              onClick={closeQuickAdd}
+              onClick={handleCloseSheet}
               aria-label={t('app.close')}
               className="ml-2 rounded-full bg-slate-100 p-2 text-slate-500 active:scale-95"
             >
@@ -364,6 +723,175 @@ export function QuickAddSheet() {
 
         {/* TIER 2 — INDEPENDENTLY SCROLLABLE MIDDLE OPTIONS */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
+          {/* AI Receipt Scan & Smart Attachment */}
+          <div className="rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200/80">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <Receipt className="h-3.5 w-3.5 text-transfer" />
+                <span>{t('receipt.scanSectionTitle')}</span>
+              </span>
+              <button
+                type="button"
+                data-testid="receipt-auto-scan-toggle"
+                aria-pressed={autoScanOnAttach}
+                onClick={toggleAutoScanMode}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 transition active:scale-95 ${
+                  autoScanOnAttach
+                    ? 'bg-blue-50 text-transfer ring-blue-200'
+                    : 'bg-white text-slate-600 ring-slate-200'
+                }`}
+              >
+                {autoScanOnAttach && <Sparkles className="h-3 w-3" />}
+                <span>
+                  {autoScanOnAttach ? t('receipt.modeAutoAi') : t('receipt.modeManual')}
+                </span>
+              </button>
+            </div>
+            {receiptSource && (
+              <div className="mb-1.5">
+                <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                  {receiptSource === 'CAMERA'
+                    ? `${t('receipt.sourceCamera')}${
+                        typeof receiptSizeBytes === 'number' && receiptSizeBytes > 0
+                          ? ` • ${formatStorageBytes(receiptSizeBytes)}`
+                          : ''
+                      }`
+                    : t('receipt.sourceGallery')}
+                </span>
+              </div>
+            )}
+
+            {!receiptUri ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="receipt-camera-btn"
+                  disabled={aiScanning}
+                  onClick={() => void handleCaptureCamera()}
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-slate-800 shadow-sm ring-1 ring-slate-200 active:scale-95 disabled:opacity-50"
+                >
+                  <Camera className="h-3.5 w-3.5 text-transfer" />
+                  <span>{t('receipt.cameraBtn')}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="receipt-gallery-btn"
+                  disabled={aiScanning}
+                  onClick={() => void handlePickGallery()}
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-slate-800 shadow-sm ring-1 ring-slate-200 active:scale-95 disabled:opacity-50"
+                >
+                  <ImageIcon className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>{t('receipt.galleryBtn')}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="quickadd-receipt-thumb-btn"
+                  aria-label={t('receipt.viewReceiptAria')}
+                  onClick={() => setShowLightbox(true)}
+                  className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 active:scale-95"
+                >
+                  {receiptPreviewUrl ? (
+                    <img
+                      src={receiptPreviewUrl}
+                      alt={t('receipt.lightboxTitle')}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Receipt className="h-5 w-5 text-slate-400" />
+                  )}
+                </button>
+
+                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                  {aiScanning ? (
+                    <div className="flex w-full items-center justify-between gap-2 rounded-xl bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-transfer">
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        <span className="truncate">
+                          {switchingModelLabel
+                            ? t('receipt.switchingModelStatus', { model: switchingModelLabel })
+                            : t('receipt.scanningStatus')}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => scanAbortRef.current?.abort()}
+                        className="shrink-0 rounded-lg bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200"
+                      >
+                        {t('receipt.cancelScanBtn')}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="receipt-rescan-btn"
+                        onClick={() => void runAiScan()}
+                        className="inline-flex items-center gap-1 rounded-xl bg-transfer px-2.5 py-1.5 text-[11px] font-bold text-white active:scale-95"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>
+                          {aiBanner?.tone === 'success'
+                            ? t('receipt.rescanBtn')
+                            : t('receipt.scanAiBtn')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCaptureCamera()}
+                        className="inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 active:scale-95"
+                      >
+                        <Camera className="h-3 w-3" />
+                        <span>{t('receipt.changeBtn')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handlePickGallery()}
+                        className="inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 active:scale-95"
+                      >
+                        <ImageIcon className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('receipt.removeBtn')}
+                        onClick={handleDetachReceipt}
+                        className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-2 py-1.5 text-[11px] font-semibold text-expense ring-1 ring-rose-200 active:scale-95"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {aiBanner && (
+              <div
+                data-testid="receipt-ai-banner"
+                onClick={
+                  aiBanner.action === 'GUIDE'
+                    ? () => setShowGeminiGuide(true)
+                    : aiBanner.action === 'MODEL_PICKER'
+                      ? () => setShowModelPicker(true)
+                      : undefined
+                }
+                className={`mt-2 flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-[11px] font-medium ${
+                  aiBanner.action ? 'cursor-pointer' : ''
+                } ${
+                  aiBanner.tone === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                    : aiBanner.tone === 'warning'
+                      ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                      : 'bg-rose-50 text-expense ring-1 ring-rose-200'
+                }`}
+              >
+                <span>{aiBanner.text}</span>
+              </div>
+            )}
+          </div>
+
           {/* Wallet Selector */}
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -810,6 +1338,71 @@ export function QuickAddSheet() {
           </div>
         </div>
       </div>
+
+      {showLightbox && receiptUri && receiptSource && (
+        <ReceiptLightboxModal
+          uri={receiptUri}
+          source={receiptSource}
+          initialDataUrl={receiptPreviewUrl}
+          initialSizeBytes={receiptSizeBytes}
+          scanning={aiScanning}
+          onClose={() => setShowLightbox(false)}
+          onRescan={() => {
+            setShowLightbox(false);
+            void runAiScan();
+          }}
+          onReplaceCamera={() => void handleCaptureCamera()}
+          onReplaceGallery={() => void handlePickGallery()}
+          onDetach={handleDetachReceipt}
+        />
+      )}
+
+      {showGeminiGuide && (
+        <GeminiGuideModal
+          allowSkipAi={Boolean(receiptUri)}
+          onClose={() => setShowGeminiGuide(false)}
+          onSaved={() => {
+            setShowGeminiGuide(false);
+            if (receiptUri) {
+              void runAiScan();
+            }
+          }}
+          onSkipAi={() => {
+            setShowGeminiGuide(false);
+            setAiBanner({ tone: 'warning', text: t('receipt.savedNoAiBanner') });
+          }}
+        />
+      )}
+
+      {showModelPicker && (
+        <GeminiModelPickerModal
+          config={loadGeminiAiConfig()}
+          onSelectModel={(modelId) => {
+            saveGeminiAiConfig({ model: modelId });
+            setShowModelPicker(false);
+            if (receiptUri) {
+              void runAiScan();
+            }
+          }}
+          onToggleAutoFallback={(autoFallback) => {
+            saveGeminiAiConfig({ autoFallback });
+            setPickerRevision((v) => v + 1);
+          }}
+          onConfigChange={() => setPickerRevision((v) => v + 1)}
+          onClose={() => setShowModelPicker(false)}
+        />
+      )}
+
+      {camPermGuide && (
+        <CameraPermissionGuideModal
+          permanentlyDenied={camPermGuide.permanentlyDenied}
+          onClose={() => setCamPermGuide(null)}
+          onRetry={() => {
+            setCamPermGuide(null);
+            void handleCaptureCamera();
+          }}
+        />
+      )}
     </div>
   );
 }

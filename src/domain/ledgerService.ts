@@ -9,6 +9,7 @@ import type {
   Category,
   CategoryType,
   DailyTransactionGroup,
+  ReceiptSource,
   TransactionRecord,
   TransactionType,
 } from './types';
@@ -21,6 +22,8 @@ export interface TransactionInput {
   toAccountId?: string | null;
   txDate: string;
   note?: string;
+  receiptUri?: string | null;
+  receiptSource?: ReceiptSource | null;
 }
 
 export interface TransactionFilter {
@@ -56,6 +59,8 @@ interface TransactionJoinRow {
   to_account_type: AccountType | null;
   tx_date: string;
   note: string;
+  receipt_uri: string | null;
+  receipt_source: ReceiptSource | null;
   created_at: string;
   updated_at: string;
 }
@@ -66,7 +71,7 @@ const TX_SELECT_SQL = `
     t.category_id, c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
     t.account_id, a.name AS account_name, a.type AS account_type,
     t.to_account_id, ta.name AS to_account_name, ta.type AS to_account_type,
-    t.tx_date, t.note, t.created_at, t.updated_at
+    t.tx_date, t.note, t.receipt_uri, t.receipt_source, t.created_at, t.updated_at
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN accounts ta ON ta.id = t.to_account_id
@@ -90,6 +95,8 @@ function mapTxRow(row: TransactionJoinRow): TransactionRecord {
     toAccountType: row.to_account_type,
     txDate: row.tx_date,
     note: row.note,
+    receiptUri: row.receipt_uri ?? null,
+    receiptSource: row.receipt_source ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -140,6 +147,8 @@ export class LedgerService {
     txDate: string;
     note: string;
     searchText: string;
+    receiptUri: string | null;
+    receiptSource: ReceiptSource | null;
   }> {
     if (
       !Number.isSafeInteger(input.amount) ||
@@ -204,6 +213,11 @@ export class LedgerService {
     }
 
     const note = (input.note ?? '').trim();
+    const receiptUri = input.receiptUri ? input.receiptUri.trim() || null : null;
+    const receiptSource: ReceiptSource | null =
+      receiptUri && (input.receiptSource === 'CAMERA' || input.receiptSource === 'GALLERY')
+        ? input.receiptSource
+        : null;
     const searchText = removeVietnameseTones(
       [categoryName, srcAccountName, toAccountName, note, String(input.amount)].join(' ')
     );
@@ -217,6 +231,8 @@ export class LedgerService {
       txDate: input.txDate,
       note,
       searchText,
+      receiptUri: receiptSource ? receiptUri : null,
+      receiptSource,
     };
   }
 
@@ -236,8 +252,8 @@ export class LedgerService {
     await this.driver.transaction(async () => {
       await this.driver.run(
         `INSERT INTO transactions
-         (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           clean.type,
@@ -248,6 +264,8 @@ export class LedgerService {
           clean.txDate,
           clean.note,
           clean.searchText,
+          clean.receiptUri,
+          clean.receiptSource,
           now,
           now,
         ]
@@ -294,7 +312,7 @@ export class LedgerService {
 
     await this.driver.run(
       `UPDATE transactions
-       SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, tx_date = ?, note = ?, search_text = ?, updated_at = ?
+       SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, tx_date = ?, note = ?, search_text = ?, receipt_uri = ?, receipt_source = ?, updated_at = ?
        WHERE id = ?`,
       [
         clean.type,
@@ -305,6 +323,8 @@ export class LedgerService {
         clean.txDate,
         clean.note,
         clean.searchText,
+        clean.receiptUri,
+        clean.receiptSource,
         now,
         id,
       ]
@@ -320,6 +340,13 @@ export class LedgerService {
     if (res.changes === 0) {
       throw new Error('Không tìm thấy giao dịch để xóa');
     }
+  }
+
+  async listActiveCameraReceiptUris(): Promise<string[]> {
+    const rows = await this.driver.query<{ receipt_uri: string }>(
+      "SELECT DISTINCT receipt_uri FROM transactions WHERE receipt_source = 'CAMERA' AND receipt_uri IS NOT NULL AND receipt_uri != ''"
+    );
+    return rows.map((r) => r.receipt_uri);
   }
 
   async queryTransactions(filter: TransactionFilter = {}): Promise<DailyTransactionGroup[]> {

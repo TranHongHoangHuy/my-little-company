@@ -10,8 +10,11 @@
 # Capacitor core & plugins
 -keep class com.getcapacitor.** { *; }
 -keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keep class vn.mylittlecompany.app.ReceiptMediaPlugin { *; }
 -keepclassmembers class * {
     @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
 }
 -keep class com.capacitorjs.plugins.** { *; }
 

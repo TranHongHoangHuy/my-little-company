@@ -58,7 +58,7 @@ describe('v1.5 Part 1 — SQLite v3, Levels 6-7, DebtService, CfoInsightService 
       'SELECT MAX(version) AS version FROM schema_migrations'
     );
     expect(Number(migRows[0]?.version)).toBe(LATEST_SCHEMA_VERSION);
-    expect(LATEST_SCHEMA_VERSION).toBe(3);
+    expect(LATEST_SCHEMA_VERSION).toBe(4);
 
     await progression.grantBonusReward(4100, 200);
     const state = await progression.getState();

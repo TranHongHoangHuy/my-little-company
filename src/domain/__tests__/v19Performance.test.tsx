@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 import { SqlJsDriver } from '../../db/drivers/sqlJsDriver';
@@ -108,8 +108,10 @@ describe('v1.9 Performance: SQLite Query Budget, Zero-Collapse 3D Stage & Framel
     expect(stage).not.toHaveClass('hidden');
     expect(canvas).toHaveAttribute('data-frameloop', 'always');
 
+    await waitFor(() => {
+      expect(setModifiersSpy).toHaveBeenCalledTimes(1);
+    });
     const initialModifierCalls = setModifiersSpy.mock.calls.length;
-    expect(initialModifierCalls).toBe(1);
 
     // Switch to SETTINGS -> stage stays mounted without display:none and freezes frameloop
     await act(async () => {
