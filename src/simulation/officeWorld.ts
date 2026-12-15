@@ -14,11 +14,13 @@ import type { AnimState } from './animator';
 import {
   advanceAgentPosition,
   findPathToPoint,
+  resolveObstacleCollisions,
   segmentIntersectsAnyObstacle,
   type NeighborAgentInfo,
 } from './navigation';
 import {
   buildOfficeTierLayout,
+  chairObstacleId,
   type ActionSlot,
   type BreakFacilityId,
   type BreakFacilitySpec,
@@ -495,17 +497,93 @@ export class OfficeSimulationWorld {
     };
   }
 
+  private getIgnoredChairId(agent: AgentSnapshot, finalGoal: Vec2): string | undefined {
+    if (agent.profile.homeStation === 'EXIT') return undefined;
+    const ws = this.layout.workstations.find((w) => w.stationId === agent.profile.homeStation);
+    if (!ws) return undefined;
+    const nearOwnSeat = Math.hypot(agent.x - ws.seatPos.x, agent.z - ws.seatPos.z) < 0.62;
+    const targetingOwnSeat = Math.hypot(finalGoal.x - ws.seatPos.x, finalGoal.z - ws.seatPos.z) < 0.25;
+    return nearOwnSeat || targetingOwnSeat ? chairObstacleId(ws.stationId) : undefined;
+  }
+
   private rebuildLayoutAndReseatIdle(): void {
     const nextLayout = buildOfficeTierLayout(this.companyLevel, this.maxStaff, this.equippedItems);
     this.layout = nextLayout;
 
     for (let i = 0; i < this.agents.length; i++) {
       const agent = this.agents[i];
+      const ws = this.getWorkstationForAgent(i);
       if (!agent.activeJob && agent.idleMode === 'AT_DESK') {
-        const ws = this.getWorkstationForAgent(i);
         agent.x = ws.seatPos.x;
         agent.z = ws.seatPos.z;
         agent.rotationY = ws.facingY;
+        continue;
+      }
+
+      if (agent.activeJob && !agent.activeJob.inAction) {
+        const stage = agent.activeJob.stages[agent.activeJob.stageIndex];
+        const claim = this.jobSlotClaims.get(agent.profile.id);
+        const slots = nextLayout.jobStationSlots[stage.station];
+        const slotIdx = claim && claim.station === stage.station ? claim.slotIndex : 0;
+        agent.activeJob.targetSlot = slots[slotIdx] ?? slots[0];
+        const finalGoal = agent.activeJob.targetSlot;
+        const ignoreId = this.getIgnoredChairId(agent, finalGoal);
+        const safePos = resolveObstacleCollisions(
+          { x: agent.x, z: agent.z },
+          nextLayout.obstacles,
+          nextLayout.walkableBounds,
+          0.2,
+          ignoreId
+        );
+        agent.x = safePos.x;
+        agent.z = safePos.z;
+        agent.activeJob.waypoints = findPathToPoint(safePos, finalGoal, nextLayout, ignoreId);
+        agent.stuckTimer = 0;
+      } else if (
+        agent.idleMode === 'GO_HOME' ||
+        agent.idleMode === 'GO_BREAK' ||
+        agent.idleMode === 'GO_HUDDLE'
+      ) {
+        let finalGoal: Vec2 = ws.seatPos;
+        if (agent.idleMode === 'GO_BREAK') {
+          const facility = agent.targetBreakId
+            ? nextLayout.breakFacilities.find((f) => f.id === agent.targetBreakId)
+            : undefined;
+          if (facility) {
+            finalGoal = agent.breakSlotRole === 'QUEUE' ? facility.queueSlot : facility.primarySlot;
+          }
+        } else if (agent.idleMode === 'GO_HUDDLE') {
+          finalGoal = agent.huddleSlot ?? ws.seatPos;
+        }
+        const ignoreId = this.getIgnoredChairId(agent, finalGoal);
+        const safePos = resolveObstacleCollisions(
+          { x: agent.x, z: agent.z },
+          nextLayout.obstacles,
+          nextLayout.walkableBounds,
+          0.2,
+          ignoreId
+        );
+        agent.x = safePos.x;
+        agent.z = safePos.z;
+        agent.waypoints = findPathToPoint(safePos, finalGoal, nextLayout, ignoreId);
+        agent.stuckTimer = 0;
+      }
+    }
+
+    for (const v of this.visitors) {
+      v.exitPos = { x: v.exitPos.x, z: nextLayout.halfDepth - 0.18 };
+      if (v.visitorPhase !== 'GREETING') {
+        const safePos = resolveObstacleCollisions(
+          { x: v.x, z: v.z },
+          nextLayout.obstacles,
+          nextLayout.walkableBounds,
+          0.2
+        );
+        v.x = safePos.x;
+        v.z = safePos.z;
+        const goal = v.visitorPhase === 'ARRIVING' ? v.receptionSlot : v.exitPos;
+        v.waypoints = findPathToPoint(safePos, goal, nextLayout);
+        v.stuckTimer = 0;
       }
     }
   }
@@ -1073,6 +1151,7 @@ export class OfficeSimulationWorld {
     const target = waypoints[0] ?? finalGoal;
     const prevDist = Math.hypot(target.x - agent.x, target.z - agent.z);
     const ignoreNeighbors = agent.stuckTimer > 0.75;
+    const ignoreObstacleId = this.getIgnoredChairId(agent, finalGoal);
 
     const move = advanceAgentPosition(
       { x: agent.x, z: agent.z },
@@ -1080,7 +1159,8 @@ export class OfficeSimulationWorld {
       ignoreNeighbors ? [] : neighbors,
       speed,
       dt,
-      this.layout
+      this.layout,
+      ignoreObstacleId
     );
 
     const nextDist = Math.hypot(target.x - move.x, target.z - move.z);
@@ -1089,7 +1169,8 @@ export class OfficeSimulationWorld {
       { x: move.x, z: move.z },
       target,
       this.layout.obstacles,
-      0.06
+      0.06,
+      ignoreObstacleId
     );
 
     if (!move.arrived && (progress < speed * dt * 0.22 || blockedByWall)) {
@@ -1099,7 +1180,12 @@ export class OfficeSimulationWorld {
     }
 
     if (!move.arrived && agent.stuckTimer >= 0.32 && agent.repathCooldown <= 0) {
-      const fresh = findPathToPoint({ x: move.x, z: move.z }, finalGoal, this.layout);
+      const fresh = findPathToPoint(
+        { x: move.x, z: move.z },
+        finalGoal,
+        this.layout,
+        ignoreObstacleId
+      );
       waypoints.splice(0, waypoints.length, ...fresh);
       agent.repathCooldown = 0.45;
     }

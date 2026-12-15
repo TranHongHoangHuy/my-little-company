@@ -272,6 +272,10 @@ function tierDimensions(tier: OfficeExpansionTier): { halfWidth: number; halfDep
   return { halfWidth: 6.8, halfDepth: 7.2 };
 }
 
+export function chairObstacleId(stationId: StationId): string {
+  return `chair_${stationId}`;
+}
+
 function wallToObstacle(id: string, w: WallSegment, halfThick = 0.08): ObstacleRect {
   return {
     id,
@@ -617,14 +621,30 @@ export function buildOfficeTierLayout(
   }
 
   for (const ws of workstations) {
-    if (ws.kind === 'RECEPTION_COUNTER') continue;
-    obstacles.push({
-      id: `desk_${ws.stationId}`,
-      minX: ws.deskPos.x - 0.71,
-      maxX: ws.deskPos.x + 0.71,
-      minZ: ws.deskPos.z - 0.37,
-      maxZ: ws.deskPos.z + 0.37,
-    });
+    if (ws.kind !== 'RECEPTION_COUNTER') {
+      obstacles.push({
+        id: `desk_${ws.stationId}`,
+        minX: ws.deskPos.x - 0.71,
+        maxX: ws.deskPos.x + 0.71,
+        minZ: ws.deskPos.z - 0.37,
+        maxZ: ws.deskPos.z + 0.37,
+      });
+      obstacles.push({
+        id: chairObstacleId(ws.stationId),
+        minX: ws.seatPos.x - 0.25,
+        maxX: ws.seatPos.x + 0.25,
+        minZ: ws.seatPos.z - 0.24,
+        maxZ: ws.seatPos.z + 0.26,
+      });
+    } else {
+      obstacles.push({
+        id: chairObstacleId(ws.stationId),
+        minX: ws.seatPos.x - 0.26,
+        maxX: ws.seatPos.x + 0.24,
+        minZ: ws.seatPos.z - 0.25,
+        maxZ: ws.seatPos.z + 0.25,
+      });
+    }
   }
 
   const nodes: Record<StationId, Vec2> = {

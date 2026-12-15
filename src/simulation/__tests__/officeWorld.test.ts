@@ -11,6 +11,7 @@ import {
 } from '../navigation';
 import {
   buildOfficeTierLayout,
+  chairObstacleId,
   NODES,
   resolveOfficeTier,
   type StationId,
@@ -273,10 +274,15 @@ describe('Phase 3 & Phase 4 Office 3D Simulation', () => {
         expect(agent.z).toBeCloseTo(ws.seatPos.z, 4);
         expect(agent.rotationY).toBeCloseTo(ws.facingY, 4);
         expect(agent.rotationY).not.toBe(0);
-        // Ensure seatPos is never buried inside any furniture or wall obstacle
-        expect(pathCrossesAnyObstacle([ws.seatPos, ws.seatPos], world.layout.obstacles, 0.05)).toBe(
-          false
-        );
+        // Ensure seatPos is never buried inside any furniture or wall obstacle (except its own chair)
+        expect(
+          pathCrossesAnyObstacle(
+            [ws.seatPos, ws.seatPos],
+            world.layout.obstacles,
+            0.05,
+            chairObstacleId(ws.stationId)
+          )
+        ).toBe(false);
       }
     }
   });
@@ -300,7 +306,9 @@ describe('Phase 3 & Phase 4 Office 3D Simulation', () => {
         for (const dest of destinations) {
           const path = [ws.seatPos, ...findPathToPoint(ws.seatPos, dest, layout)];
           expect(path.length).toBeGreaterThanOrEqual(2);
-          expect(pathCrossesAnyObstacle(path, layout.obstacles, 0.05)).toBe(false);
+          expect(
+            pathCrossesAnyObstacle(path, layout.obstacles, 0.05, chairObstacleId(ws.stationId))
+          ).toBe(false);
           expect(pathCrossesAnyWall(path, layout.interiorWalls)).toBe(false);
         }
       }
@@ -439,5 +447,196 @@ describe('Phase 3 & Phase 4 Office 3D Simulation', () => {
 
     expect(escapedViaDoorway).toBe(true);
     expect(reachedCooler).toBe(true);
+  });
+
+  it('routes expanded-office staff around all other chairs in both outbound and return paths across all tiers', () => {
+    for (const [level, staffCount] of [
+      [1, 5],
+      [2, 8],
+      [4, 10],
+    ] as const) {
+      const layout = buildOfficeTierLayout(level, staffCount);
+      const waypointsToCheck = [
+        layout.nodes.DOOR_RECEPTION,
+        layout.nodes.DOOR_ACCOUNTING,
+        layout.nodes.DOOR_TREASURY,
+        layout.nodes.DOOR_VAULT,
+        layout.nodes.CORRIDOR_CENTER,
+        layout.breakFacilities[0].primarySlot,
+        layout.breakFacilities[1].primarySlot,
+        layout.jobStationSlots.RECEPTION_DESK[0],
+        layout.jobStationSlots.ACCOUNTING_DESK[0],
+        layout.jobStationSlots.TREASURY_SERVER[0],
+        layout.jobStationSlots.VAULT_SHELF[0],
+      ];
+
+      for (const ws of layout.workstations) {
+        const ownChair = chairObstacleId(ws.stationId);
+        const otherChairs = layout.obstacles.filter(
+          (obs) => obs.id.startsWith('chair_') && obs.id !== ownChair
+        );
+        expect(otherChairs).toHaveLength(layout.workstations.length - 1);
+
+        for (const pt of waypointsToCheck) {
+          const outbound = [ws.seatPos, ...findPathToPoint(ws.seatPos, pt, layout, ownChair)];
+          expect(outbound.length).toBeGreaterThanOrEqual(2);
+          expect(pathCrossesAnyObstacle(outbound, otherChairs, 0.05)).toBe(false);
+          expect(pathCrossesAnyObstacle(outbound, layout.obstacles, 0.05, ownChair)).toBe(false);
+
+          const inbound = [pt, ...findPathToPoint(pt, ws.seatPos, layout, ownChair)];
+          expect(inbound.length).toBeGreaterThanOrEqual(2);
+          expect(pathCrossesAnyObstacle(inbound, otherChairs, 0.05)).toBe(false);
+          expect(pathCrossesAnyObstacle(inbound, layout.obstacles, 0.05, ownChair)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('prevents walking agents and visitors from clipping through occupied or empty chairs across Tier 2, Tier 3, and mid-walk expansion', () => {
+    const assertNoChairClipping = (world: OfficeSimulationWorld) => {
+      const chairObstacles = world.layout.obstacles.filter((o) => o.id.startsWith('chair_'));
+
+      for (const agent of world.agents) {
+        const isWalking = agent.animState === 'WALK' || agent.animState === 'CARRY_WALK';
+        if (!isWalking) continue;
+        const ownChair = chairObstacleId(agent.profile.homeStation);
+        for (const rect of chairObstacles) {
+          if (rect.id === ownChair) continue;
+          const inside =
+            agent.x > rect.minX &&
+            agent.x < rect.maxX &&
+            agent.z > rect.minZ &&
+            agent.z < rect.maxZ;
+          expect(inside).toBe(false);
+        }
+      }
+
+      for (const visitor of world.visitors) {
+        for (const rect of chairObstacles) {
+          const inside =
+            visitor.x > rect.minX &&
+            visitor.x < rect.maxX &&
+            visitor.z > rect.minZ &&
+            visitor.z < rect.maxZ;
+          expect(inside).toBe(false);
+        }
+      }
+    };
+
+    // Case A & B: Run Tier 2 (8 staff) and Tier 3 (10 staff) with concurrent jobs + idle break walks
+    for (const [level, staffCount] of [
+      [2, 8],
+      [4, 10],
+    ] as const) {
+      const world = new OfficeSimulationWorld(staffCount, level);
+      for (const agent of world.agents) {
+        agent.idleTimer = 0.02;
+      }
+
+      world.enqueueJob(
+        mapTransactionToOfficeJob(
+          makeRecord({ type: 'INCOME', amount: 15_000_000, accountType: 'BANK' })
+        )
+      );
+      world.enqueueJob(
+        mapTransactionToOfficeJob(
+          makeRecord({
+            type: 'TRANSFER',
+            amount: 3_000_000,
+            accountType: 'BANK',
+            toAccountType: 'CASH',
+          })
+        )
+      );
+      world.enqueueJob(
+        mapTransactionToOfficeJob(
+          makeRecord({ type: 'EXPENSE', amount: 120_000, accountType: 'CASH' })
+        )
+      );
+
+      for (let tick = 0; tick < 360; tick++) {
+        world.step(0.05);
+        assertNoChairClipping(world);
+      }
+
+      // Freeze new break triggers once quiet and let everyone return smoothly to their own desk
+      for (const agent of world.agents) {
+        if (agent.activeJob === null && agent.idleMode === 'AT_DESK') agent.idleTimer = 60;
+      }
+      for (let tick = 0; tick < 500; tick++) {
+        world.step(0.05);
+        assertNoChairClipping(world);
+        for (const agent of world.agents) {
+          if (agent.activeJob === null && agent.idleMode === 'AT_DESK') agent.idleTimer = 60;
+        }
+        if (
+          world.agents.every((a) => a.activeJob === null && a.idleMode === 'AT_DESK') &&
+          world.queuedJobCount === 0 &&
+          world.visitors.length === 0
+        ) {
+          break;
+        }
+      }
+
+      for (let i = 0; i < world.agents.length; i++) {
+        const agent = world.agents[i];
+        const ws = world.layout.workstations[i];
+        expect(agent.activeJob).toBeNull();
+        expect(agent.idleMode).toBe('AT_DESK');
+        expect(agent.x).toBeCloseTo(ws.seatPos.x, 2);
+        expect(agent.z).toBeCloseTo(ws.seatPos.z, 2);
+      }
+    }
+
+    // Case C: Expand mid-walk from Tier 1 (5) -> Tier 2 (8) -> Tier 3 (10)
+    const expandingWorld = new OfficeSimulationWorld(5, 1);
+    expandingWorld.enqueueJob(
+      mapTransactionToOfficeJob(
+        makeRecord({ type: 'INCOME', amount: 9_000_000, accountType: 'BANK' })
+      )
+    );
+    expandingWorld.enqueueJob(
+      mapTransactionToOfficeJob(
+        makeRecord({ type: 'EXPENSE', amount: 95_000, accountType: 'CASH' })
+      )
+    );
+
+    for (let tick = 0; tick < 25; tick++) {
+      expandingWorld.step(0.05);
+      assertNoChairClipping(expandingWorld);
+    }
+
+    expandingWorld.setModifiers(8, 1.0, [], 2);
+    assertNoChairClipping(expandingWorld);
+    for (let tick = 0; tick < 25; tick++) {
+      expandingWorld.step(0.05);
+      assertNoChairClipping(expandingWorld);
+    }
+
+    expandingWorld.setModifiers(10, 1.0, [], 4);
+    assertNoChairClipping(expandingWorld);
+    for (let tick = 0; tick < 500; tick++) {
+      expandingWorld.step(0.05);
+      assertNoChairClipping(expandingWorld);
+      for (const agent of expandingWorld.agents) {
+        if (agent.activeJob === null && agent.idleMode === 'AT_DESK') agent.idleTimer = 60;
+      }
+      if (
+        expandingWorld.agents.every((a) => a.activeJob === null && a.idleMode === 'AT_DESK') &&
+        expandingWorld.queuedJobCount === 0 &&
+        expandingWorld.visitors.length === 0
+      ) {
+        break;
+      }
+    }
+
+    for (let i = 0; i < expandingWorld.agents.length; i++) {
+      const agent = expandingWorld.agents[i];
+      const ws = expandingWorld.layout.workstations[i];
+      expect(agent.activeJob).toBeNull();
+      expect(agent.idleMode).toBe('AT_DESK');
+      expect(agent.x).toBeCloseTo(ws.seatPos.x, 2);
+      expect(agent.z).toBeCloseTo(ws.seatPos.z, 2);
+    }
   });
 });

@@ -9,7 +9,7 @@ import {
   pathCrossesAnyObstacle,
   pathCrossesAnyWall,
 } from '../../simulation/navigation';
-import { buildOfficeTierLayout } from '../../simulation/officeLayout';
+import { buildOfficeTierLayout, chairObstacleId } from '../../simulation/officeLayout';
 import { OfficeSimulationWorld } from '../../simulation/officeWorld';
 import { AccountService } from '../accountService';
 import { ACHIEVEMENT_CATALOG, AchievementService } from '../achievementService';
@@ -224,7 +224,9 @@ describe('v1.3 Part 5 & Part 6 — Achievements, Seasonal Shop, Staff Career & L
         for (const dest of destinations) {
           const path = [ws.seatPos, ...findPathToPoint(ws.seatPos, dest, layout)];
           expect(path.length).toBeGreaterThanOrEqual(2);
-          expect(pathCrossesAnyObstacle(path, layout.obstacles, 0.05)).toBe(false);
+          expect(
+            pathCrossesAnyObstacle(path, layout.obstacles, 0.05, chairObstacleId(ws.stationId))
+          ).toBe(false);
           expect(pathCrossesAnyWall(path, layout.interiorWalls)).toBe(false);
         }
       }

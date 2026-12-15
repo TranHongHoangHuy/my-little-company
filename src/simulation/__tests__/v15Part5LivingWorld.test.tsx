@@ -13,7 +13,7 @@ import {
   pathCrossesAnyObstacle,
   pathCrossesAnyWall,
 } from '../navigation';
-import { buildOfficeTierLayout } from '../officeLayout';
+import { buildOfficeTierLayout, chairObstacleId } from '../officeLayout';
 import { buildSmartHuddleQuotes, OfficeSimulationWorld } from '../officeWorld';
 
 vi.mock('@react-three/fiber', () => ({
@@ -79,7 +79,9 @@ describe('v1.5 Part 5 — Living Company 2.0 (3D Breakthrough)', () => {
         for (const dest of destinations) {
           const path = [ws.seatPos, ...findPathToPoint(ws.seatPos, dest, layout)];
           expect(path.length).toBeGreaterThanOrEqual(2);
-          expect(pathCrossesAnyObstacle(path, layout.obstacles, 0.05)).toBe(false);
+          expect(
+            pathCrossesAnyObstacle(path, layout.obstacles, 0.05, chairObstacleId(ws.stationId))
+          ).toBe(false);
           expect(pathCrossesAnyWall(path, layout.interiorWalls)).toBe(false);
         }
       }
