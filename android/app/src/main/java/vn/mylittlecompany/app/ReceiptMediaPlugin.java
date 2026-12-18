@@ -65,6 +65,7 @@ import javax.net.ssl.HttpsURLConnection;
 public class ReceiptMediaPlugin extends Plugin {
     private static final String RECEIPTS_DIR = "receipts";
     private static final String GEMINI_URL_PREFIX = "https://generativelanguage.googleapis.com/";
+    private static final String DEEPSEEK_URL_PREFIX = "https://api.deepseek.com/";
     private static final int AI_MAX_DIM = 960;
     private static final int AI_JPEG_QUALITY = 68;
 
@@ -136,21 +137,24 @@ public class ReceiptMediaPlugin extends Plugin {
         String urlStr = call.getString("url", "");
         String method = call.getString("method", "POST");
         String apiKey = call.getString("apiKey", "");
+        String authMode = call.getString("authMode", "gemini");
         String body = call.getString("body", null);
         int connectTimeoutMs = call.getInt("connectTimeoutMs", 10_000);
         int readTimeoutMs = call.getInt("readTimeoutMs", 25_000);
 
-        if (urlStr == null || !urlStr.startsWith(GEMINI_URL_PREFIX)) {
+        if (urlStr == null
+            || (!urlStr.startsWith(GEMINI_URL_PREFIX) && !urlStr.startsWith(DEEPSEEK_URL_PREFIX))) {
             call.reject("Unsupported host URL");
             return;
         }
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            call.reject("Missing Gemini API key");
+            call.reject("Missing API key");
             return;
         }
 
         final String reqId = requestId != null ? requestId : UUID.randomUUID().toString();
         final String httpMethod = "GET".equalsIgnoreCase(method) ? "GET" : "POST";
+        final boolean useBearer = "bearer".equalsIgnoreCase(authMode) || urlStr.startsWith(DEEPSEEK_URL_PREFIX);
 
         ioExecutor.execute(() -> {
             long startedAt = System.currentTimeMillis();
@@ -172,7 +176,11 @@ public class ReceiptMediaPlugin extends Plugin {
                 conn.setConnectTimeout(Math.max(2000, connectTimeoutMs));
                 conn.setReadTimeout(Math.max(3000, readTimeoutMs));
                 conn.setUseCaches(false);
-                conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+                if (useBearer) {
+                    conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                } else {
+                    conn.setRequestProperty("x-goog-api-key", apiKey.trim());
+                }
                 conn.setRequestProperty("Accept", "application/json");
                 conn.setRequestProperty("Accept-Encoding", "gzip");
                 conn.setRequestProperty("Connection", "close");

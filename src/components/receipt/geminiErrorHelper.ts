@@ -7,6 +7,8 @@ export function getGeminiErrorTranslationKey(code: GeminiErrorCode): Translation
       return 'receipt.errMissingKey';
     case 'INVALID_KEY':
       return 'receipt.errInvalidKey';
+    case 'INSUFFICIENT_BALANCE':
+      return 'receipt.errInsufficientBalance';
     case 'QUOTA_EXCEEDED':
     case 'SERVICE_OVERLOADED':
       return 'receipt.errQuotaExceeded';
@@ -14,6 +16,8 @@ export function getGeminiErrorTranslationKey(code: GeminiErrorCode): Translation
       return 'receipt.errNetwork';
     case 'MODEL_UNAVAILABLE':
       return 'receipt.errModelUnavailable';
+    case 'VISION_UNSUPPORTED':
+      return 'receipt.errVisionUnsupported';
     case 'PARSE_ERROR':
       return 'receipt.errParse';
     case 'ABORTED':

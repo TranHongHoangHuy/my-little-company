@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   Camera,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Delete,
@@ -20,7 +21,10 @@ import {
   getTodayIsoDate,
 } from '../../domain/formatters';
 import {
-  analyzeReceiptWithAutoFallback,
+  analyzeReceiptWithProvider,
+  getDeepSeekModelDisplayName,
+} from '../../domain/deepseekReceiptService';
+import {
   GeminiReceiptError,
   getGeminiModelDisplayName,
 } from '../../domain/geminiReceiptService';
@@ -32,11 +36,15 @@ import {
   captureReceiptPhoto,
   deleteReceiptFile,
   formatStorageBytes,
+  getProviderApiKey,
   loadGeminiAiConfig,
+  markDeepSeekModelCooldown,
   markModelCooldown,
   pickReceiptFromGallery,
   readReceiptImage,
   saveGeminiAiConfig,
+  type AiProviderId,
+  type GeminiAiConfig,
   type ReceiptCaptureResult,
 } from '../../utils/receiptMedia';
 import {
@@ -118,10 +126,12 @@ export function QuickAddSheet() {
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const [receiptMimeType, setReceiptMimeType] = useState<string | null>(null);
   const [receiptSizeBytes, setReceiptSizeBytes] = useState<number | undefined>(undefined);
+  const [aiConfig, setAiConfig] = useState<GeminiAiConfig>(() => loadGeminiAiConfig());
   const [autoScanOnAttach, setAutoScanOnAttach] = useState<boolean>(
     () => loadGeminiAiConfig().autoScanOnAttach
   );
   const [aiScanning, setAiScanning] = useState(false);
+  const [scanningProvider, setScanningProvider] = useState<AiProviderId>('gemini');
   const [switchingModelLabel, setSwitchingModelLabel] = useState<string | null>(null);
   const [aiBanner, setAiBanner] = useState<{
     tone: 'success' | 'warning' | 'error';
@@ -130,7 +140,6 @@ export function QuickAddSheet() {
   } | null>(null);
   const [showGeminiGuide, setShowGeminiGuide] = useState(false);
   const [showModelPicker, setShowModelPicker] = useState(false);
-  const [, setPickerRevision] = useState(0);
   const [camPermGuide, setCamPermGuide] = useState<{ permanentlyDenied: boolean } | null>(null);
   const [showLightbox, setShowLightbox] = useState(false);
 
@@ -163,7 +172,10 @@ export function QuickAddSheet() {
     setShowNewCat(false);
     setNewCatName('');
     setShowMiniCalendar(false);
-    setAutoScanOnAttach(loadGeminiAiConfig().autoScanOnAttach);
+    const freshAiConfig = loadGeminiAiConfig();
+    setAiConfig(freshAiConfig);
+    setAutoScanOnAttach(freshAiConfig.autoScanOnAttach);
+    setScanningProvider(freshAiConfig.activeProvider);
     setAiScanning(false);
     setSwitchingModelLabel(null);
     setAiBanner(null);
@@ -282,10 +294,15 @@ export function QuickAddSheet() {
     mimeInput: string | null = receiptMimeType
   ) => {
     const config = loadGeminiAiConfig();
-    if (!config.apiKey.trim()) {
+    setAiConfig(config);
+    const activeProvider = config.activeProvider;
+    const providerDisplayName =
+      activeProvider === 'deepseek' ? t('ai.providerDeepSeek') : t('ai.providerGemini');
+
+    if (!getProviderApiKey(config, activeProvider)) {
       setAiBanner({
         tone: 'warning',
-        text: t('receipt.errMissingKey'),
+        text: t('receipt.errMissingKeyProvider', { provider: providerDisplayName }),
         action: 'GUIDE',
       });
       setShowGeminiGuide(true);
@@ -315,28 +332,36 @@ export function QuickAddSheet() {
     const controller = new AbortController();
     scanAbortRef.current = controller;
     setAiScanning(true);
+    setScanningProvider(activeProvider);
     setSwitchingModelLabel(null);
     setAiBanner(null);
 
+    const resolveModelName = (id: string, provider: AiProviderId) =>
+      provider === 'deepseek'
+        ? getDeepSeekModelDisplayName(id, config.deepseekSyncedModels)
+        : getGeminiModelDisplayName(id, config.syncedModels);
+
     try {
-      const result = await analyzeReceiptWithAutoFallback(
+      const result = await analyzeReceiptWithProvider(
         {
-          apiKey: config.apiKey,
-          model: config.model,
+          config,
           imageBase64: b64,
           mimeType: mime,
           categories,
           currency,
           language,
           todayIso: getTodayIsoDate(),
-          autoFallback: config.autoFallback,
-          syncedModels: config.syncedModels,
-          modelCooldowns: config.modelCooldowns,
-          onModelCooldown: (modelId) => {
+          onGeminiModelCooldown: (modelId) => {
             markModelCooldown(modelId);
           },
-          onModelSwitch: (_fromId, toId) => {
-            setSwitchingModelLabel(getGeminiModelDisplayName(toId, config.syncedModels));
+          onDeepSeekModelCooldown: (modelId) => {
+            markDeepSeekModelCooldown(modelId);
+          },
+          onProviderSwitch: (_fromProv, toProv) => {
+            setScanningProvider(toProv);
+          },
+          onModelSwitch: (_fromId, toId, toProvider) => {
+            setSwitchingModelLabel(resolveModelName(toId, toProvider));
           },
         },
         undefined,
@@ -367,12 +392,29 @@ export function QuickAddSheet() {
         const confLabel = t(
           `receipt.confidence.${result.confidence}` as TranslationKey
         );
-        if (result.switchedFromModel) {
+        if (result.switchedFromProvider) {
+          const fromLabel =
+            result.switchedFromProvider === 'deepseek'
+              ? t('ai.providerDeepSeek')
+              : t('ai.providerGemini');
+          const toLabel =
+            result.usedProvider === 'deepseek'
+              ? t('ai.providerDeepSeek')
+              : t('ai.providerGemini');
+          setAiBanner({
+            tone: 'success',
+            text: t('receipt.aiSwitchedProviderBanner', {
+              from: fromLabel,
+              to: toLabel,
+              confidence: confLabel,
+            }),
+          });
+        } else if (result.switchedFromModel) {
           setAiBanner({
             tone: 'success',
             text: t('receipt.aiSwitchedModelBanner', {
-              from: getGeminiModelDisplayName(result.switchedFromModel, config.syncedModels),
-              to: getGeminiModelDisplayName(result.usedModel, config.syncedModels),
+              from: resolveModelName(result.switchedFromModel, result.usedProvider),
+              to: resolveModelName(result.usedModel, result.usedProvider),
               confidence: confLabel,
             }),
           });
@@ -387,14 +429,22 @@ export function QuickAddSheet() {
       }
     } catch (err) {
       const code = err instanceof GeminiReceiptError ? err.code : 'UNKNOWN';
+      const errText =
+        code === 'MISSING_KEY'
+          ? t('receipt.errMissingKeyProvider', { provider: providerDisplayName })
+          : code === 'INVALID_KEY'
+            ? t('receipt.errInvalidKeyProvider', { provider: providerDisplayName })
+            : t(getGeminiErrorTranslationKey(code));
       setAiBanner({
         tone: code === 'ABORTED' ? 'warning' : 'error',
-        text: t(getGeminiErrorTranslationKey(code)),
+        text: errText,
         action:
           code === 'INVALID_KEY' || code === 'MISSING_KEY'
             ? 'GUIDE'
             : code === 'QUOTA_EXCEEDED' ||
+                code === 'INSUFFICIENT_BALANCE' ||
                 code === 'MODEL_UNAVAILABLE' ||
+                code === 'VISION_UNSUPPORTED' ||
                 code === 'SERVICE_OVERLOADED' ||
                 code === 'TIMEOUT'
               ? 'MODEL_PICKER'
@@ -725,27 +775,49 @@ export function QuickAddSheet() {
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           {/* AI Receipt Scan & Smart Attachment */}
           <div className="rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200/80">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <Receipt className="h-3.5 w-3.5 text-transfer" />
                 <span>{t('receipt.scanSectionTitle')}</span>
               </span>
-              <button
-                type="button"
-                data-testid="receipt-auto-scan-toggle"
-                aria-pressed={autoScanOnAttach}
-                onClick={toggleAutoScanMode}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 transition active:scale-95 ${
-                  autoScanOnAttach
-                    ? 'bg-blue-50 text-transfer ring-blue-200'
-                    : 'bg-white text-slate-600 ring-slate-200'
-                }`}
-              >
-                {autoScanOnAttach && <Sparkles className="h-3 w-3" />}
-                <span>
-                  {autoScanOnAttach ? t('receipt.modeAutoAi') : t('receipt.modeManual')}
-                </span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="quickadd-ai-provider-btn"
+                  aria-label={t('receipt.quickProviderAria')}
+                  onClick={() => {
+                    setAiConfig(loadGeminiAiConfig());
+                    setShowModelPicker(true);
+                  }}
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
+                >
+                  <span className="truncate">
+                    {aiConfig.activeProvider === 'deepseek'
+                      ? getDeepSeekModelDisplayName(
+                          aiConfig.deepseekModel,
+                          aiConfig.deepseekSyncedModels
+                        )
+                      : getGeminiModelDisplayName(aiConfig.model, aiConfig.syncedModels)}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="receipt-auto-scan-toggle"
+                  aria-pressed={autoScanOnAttach}
+                  onClick={toggleAutoScanMode}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 transition active:scale-95 ${
+                    autoScanOnAttach
+                      ? 'bg-blue-50 text-transfer ring-blue-200'
+                      : 'bg-white text-slate-600 ring-slate-200'
+                  }`}
+                >
+                  {autoScanOnAttach && <Sparkles className="h-3 w-3" />}
+                  <span>
+                    {autoScanOnAttach ? t('receipt.modeAutoAi') : t('receipt.modeManual')}
+                  </span>
+                </button>
+              </div>
             </div>
             {receiptSource && (
               <div className="mb-1.5">
@@ -812,7 +884,12 @@ export function QuickAddSheet() {
                         <span className="truncate">
                           {switchingModelLabel
                             ? t('receipt.switchingModelStatus', { model: switchingModelLabel })
-                            : t('receipt.scanningStatus')}
+                            : t('receipt.scanningStatusProvider', {
+                                provider:
+                                  scanningProvider === 'deepseek'
+                                    ? t('ai.providerDeepSeek')
+                                    : t('ai.providerGemini'),
+                              })}
                         </span>
                       </span>
                       <button
@@ -1359,9 +1436,14 @@ export function QuickAddSheet() {
 
       {showGeminiGuide && (
         <GeminiGuideModal
+          initialProvider={aiConfig.activeProvider}
           allowSkipAi={Boolean(receiptUri)}
-          onClose={() => setShowGeminiGuide(false)}
+          onClose={() => {
+            setShowGeminiGuide(false);
+            setAiConfig(loadGeminiAiConfig());
+          }}
           onSaved={() => {
+            setAiConfig(loadGeminiAiConfig());
             setShowGeminiGuide(false);
             if (receiptUri) {
               void runAiScan();
@@ -1376,20 +1458,30 @@ export function QuickAddSheet() {
 
       {showModelPicker && (
         <GeminiModelPickerModal
-          config={loadGeminiAiConfig()}
-          onSelectModel={(modelId) => {
-            saveGeminiAiConfig({ model: modelId });
+          config={aiConfig}
+          initialProvider={aiConfig.activeProvider}
+          onSelectModel={(modelId, provider) => {
+            const next =
+              provider === 'deepseek'
+                ? saveGeminiAiConfig({ activeProvider: 'deepseek', deepseekModel: modelId })
+                : saveGeminiAiConfig({ activeProvider: 'gemini', model: modelId });
+            setAiConfig(next);
             setShowModelPicker(false);
-            if (receiptUri) {
+            if (receiptUri && getProviderApiKey(next, provider)) {
               void runAiScan();
             }
           }}
           onToggleAutoFallback={(autoFallback) => {
-            saveGeminiAiConfig({ autoFallback });
-            setPickerRevision((v) => v + 1);
+            setAiConfig(saveGeminiAiConfig({ autoFallback }));
           }}
-          onConfigChange={() => setPickerRevision((v) => v + 1)}
-          onClose={() => setShowModelPicker(false)}
+          onToggleCrossProviderFallback={(crossProviderFallback) => {
+            setAiConfig(saveGeminiAiConfig({ crossProviderFallback }));
+          }}
+          onConfigChange={(next) => setAiConfig(next)}
+          onClose={() => {
+            setAiConfig(loadGeminiAiConfig());
+            setShowModelPicker(false);
+          }}
         />
       )}
 

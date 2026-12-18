@@ -2,6 +2,8 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { ReceiptSource } from '../domain/types';
 
 export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.5-flash-lite';
+export const DEFAULT_DEEPSEEK_MODEL_ID = 'deepseek-flash';
+export type AiProviderId = 'gemini' | 'deepseek';
 export type ReceiptCompressionMode = 'compact' | 'balanced';
 export type GeminiModelId = string;
 
@@ -11,6 +13,8 @@ export interface SyncedGeminiModel {
 }
 
 export interface GeminiAiConfig {
+  activeProvider: AiProviderId;
+  crossProviderFallback: boolean;
   apiKey: string;
   model: GeminiModelId;
   compressionMode: ReceiptCompressionMode;
@@ -18,7 +22,13 @@ export interface GeminiAiConfig {
   autoScanOnAttach: boolean;
   syncedModels: SyncedGeminiModel[];
   modelCooldowns: Record<string, number>;
+  deepseekApiKey: string;
+  deepseekModel: string;
+  deepseekSyncedModels: SyncedGeminiModel[];
+  deepseekModelCooldowns: Record<string, number>;
 }
+
+export type ReceiptAiConfig = GeminiAiConfig;
 
 export interface ReceiptCaptureResult {
   cancelled: boolean;
@@ -83,6 +93,7 @@ interface ReceiptMediaNativePlugin {
     url: string;
     method: 'GET' | 'POST';
     apiKey: string;
+    authMode?: 'gemini' | 'bearer';
     body?: string;
     connectTimeoutMs?: number;
     readTimeoutMs?: number;
@@ -94,6 +105,8 @@ const ReceiptMediaNative = registerPlugin<ReceiptMediaNativePlugin>('ReceiptMedi
 
 const GEMINI_CONFIG_STORAGE_KEY = 'mlc_gemini_ai_config_v1';
 const DEFAULT_GEMINI_CONFIG: GeminiAiConfig = {
+  activeProvider: 'gemini',
+  crossProviderFallback: false,
   apiKey: '',
   model: DEFAULT_GEMINI_MODEL_ID,
   compressionMode: 'compact',
@@ -101,9 +114,17 @@ const DEFAULT_GEMINI_CONFIG: GeminiAiConfig = {
   autoScanOnAttach: true,
   syncedModels: [],
   modelCooldowns: {},
+  deepseekApiKey: '',
+  deepseekModel: DEFAULT_DEEPSEEK_MODEL_ID,
+  deepseekSyncedModels: [],
+  deepseekModelCooldowns: {},
 };
 
 const webMemoryStore = new Map<string, { dataUrl: string; mimeType: string; sizeBytes: number }>();
+
+function normalizeProvider(val: unknown): AiProviderId {
+  return val === 'deepseek' ? 'deepseek' : 'gemini';
+}
 
 function normalizeModelId(val: unknown): string | null {
   if (typeof val !== 'string') return null;
@@ -146,15 +167,28 @@ function pruneCooldowns(raw: unknown, nowMs = Date.now()): Record<string, number
   return clean;
 }
 
+function cloneDefaultConfig(): GeminiAiConfig {
+  return {
+    ...DEFAULT_GEMINI_CONFIG,
+    syncedModels: [],
+    modelCooldowns: {},
+    deepseekSyncedModels: [],
+    deepseekModelCooldowns: {},
+  };
+}
+
 export function loadGeminiAiConfig(): GeminiAiConfig {
   try {
     if (typeof localStorage === 'undefined') {
-      return { ...DEFAULT_GEMINI_CONFIG, syncedModels: [], modelCooldowns: {} };
+      return cloneDefaultConfig();
     }
     const raw = localStorage.getItem(GEMINI_CONFIG_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_GEMINI_CONFIG, syncedModels: [], modelCooldowns: {} };
+    if (!raw) return cloneDefaultConfig();
     const parsed = JSON.parse(raw) as Partial<GeminiAiConfig>;
     return {
+      activeProvider: normalizeProvider(parsed.activeProvider),
+      crossProviderFallback:
+        typeof parsed.crossProviderFallback === 'boolean' ? parsed.crossProviderFallback : false,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
       model: normalizeModelId(parsed.model) ?? DEFAULT_GEMINI_MODEL_ID,
       compressionMode: isValidCompressionMode(parsed.compressionMode)
@@ -165,15 +199,28 @@ export function loadGeminiAiConfig(): GeminiAiConfig {
         typeof parsed.autoScanOnAttach === 'boolean' ? parsed.autoScanOnAttach : true,
       syncedModels: sanitizeSyncedModels(parsed.syncedModels),
       modelCooldowns: pruneCooldowns(parsed.modelCooldowns),
+      deepseekApiKey:
+        typeof parsed.deepseekApiKey === 'string' ? parsed.deepseekApiKey.trim() : '',
+      deepseekModel: normalizeModelId(parsed.deepseekModel) ?? DEFAULT_DEEPSEEK_MODEL_ID,
+      deepseekSyncedModels: sanitizeSyncedModels(parsed.deepseekSyncedModels),
+      deepseekModelCooldowns: pruneCooldowns(parsed.deepseekModelCooldowns),
     };
   } catch {
-    return { ...DEFAULT_GEMINI_CONFIG, syncedModels: [], modelCooldowns: {} };
+    return cloneDefaultConfig();
   }
 }
 
 export function saveGeminiAiConfig(patch: Partial<GeminiAiConfig>): GeminiAiConfig {
   const current = loadGeminiAiConfig();
   const next: GeminiAiConfig = {
+    activeProvider:
+      patch.activeProvider !== undefined
+        ? normalizeProvider(patch.activeProvider)
+        : current.activeProvider,
+    crossProviderFallback:
+      typeof patch.crossProviderFallback === 'boolean'
+        ? patch.crossProviderFallback
+        : current.crossProviderFallback,
     apiKey: patch.apiKey !== undefined ? patch.apiKey.trim() : current.apiKey,
     model: normalizeModelId(patch.model) ?? current.model,
     compressionMode: isValidCompressionMode(patch.compressionMode)
@@ -193,6 +240,19 @@ export function saveGeminiAiConfig(patch: Partial<GeminiAiConfig>): GeminiAiConf
       patch.modelCooldowns !== undefined
         ? pruneCooldowns(patch.modelCooldowns)
         : current.modelCooldowns,
+    deepseekApiKey:
+      patch.deepseekApiKey !== undefined
+        ? patch.deepseekApiKey.trim()
+        : current.deepseekApiKey,
+    deepseekModel: normalizeModelId(patch.deepseekModel) ?? current.deepseekModel,
+    deepseekSyncedModels:
+      patch.deepseekSyncedModels !== undefined
+        ? sanitizeSyncedModels(patch.deepseekSyncedModels)
+        : current.deepseekSyncedModels,
+    deepseekModelCooldowns:
+      patch.deepseekModelCooldowns !== undefined
+        ? pruneCooldowns(patch.deepseekModelCooldowns)
+        : current.deepseekModelCooldowns,
   };
   try {
     if (typeof localStorage !== 'undefined') {
@@ -206,6 +266,26 @@ export function saveGeminiAiConfig(patch: Partial<GeminiAiConfig>): GeminiAiConf
 
 export function clearGeminiApiKey(): GeminiAiConfig {
   return saveGeminiAiConfig({ apiKey: '' });
+}
+
+export function clearDeepSeekApiKey(): GeminiAiConfig {
+  return saveGeminiAiConfig({ deepseekApiKey: '' });
+}
+
+export function getProviderApiKey(
+  config: GeminiAiConfig,
+  provider: AiProviderId = config.activeProvider
+): string {
+  return provider === 'deepseek' ? config.deepseekApiKey.trim() : config.apiKey.trim();
+}
+
+export function getProviderModel(
+  config: GeminiAiConfig,
+  provider: AiProviderId = config.activeProvider
+): string {
+  return provider === 'deepseek'
+    ? config.deepseekModel || DEFAULT_DEEPSEEK_MODEL_ID
+    : config.model || DEFAULT_GEMINI_MODEL_ID;
 }
 
 export function markModelCooldown(
@@ -233,6 +313,34 @@ export function isModelOnCooldown(
   nowMs = Date.now()
 ): boolean {
   const exp = config.modelCooldowns[modelId];
+  return typeof exp === 'number' && exp > nowMs;
+}
+
+export function markDeepSeekModelCooldown(
+  modelId: string,
+  durationMs = 15 * 60 * 1000
+): GeminiAiConfig {
+  const cleanId = normalizeModelId(modelId);
+  if (!cleanId) return loadGeminiAiConfig();
+  const current = loadGeminiAiConfig();
+  return saveGeminiAiConfig({
+    deepseekModelCooldowns: {
+      ...current.deepseekModelCooldowns,
+      [cleanId]: Date.now() + Math.max(1000, durationMs),
+    },
+  });
+}
+
+export function clearDeepSeekModelCooldowns(): GeminiAiConfig {
+  return saveGeminiAiConfig({ deepseekModelCooldowns: {} });
+}
+
+export function isDeepSeekModelOnCooldown(
+  config: GeminiAiConfig,
+  modelId: string,
+  nowMs = Date.now()
+): boolean {
+  const exp = config.deepseekModelCooldowns[modelId];
   return typeof exp === 'number' && exp > nowMs;
 }
 
@@ -499,6 +607,7 @@ export async function nativeGeminiHttpRequest(
     url: string;
     method: 'GET' | 'POST';
     apiKey: string;
+    authMode?: 'gemini' | 'bearer';
     body?: string;
     connectTimeoutMs?: number;
     readTimeoutMs?: number;

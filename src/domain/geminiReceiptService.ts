@@ -71,10 +71,12 @@ export const GEMINI_MODEL_OPTIONS: GeminiModelOption[] = [
 export type GeminiErrorCode =
   | 'MISSING_KEY'
   | 'INVALID_KEY'
+  | 'INSUFFICIENT_BALANCE'
   | 'QUOTA_EXCEEDED'
   | 'SERVICE_OVERLOADED'
   | 'NETWORK_ERROR'
   | 'MODEL_UNAVAILABLE'
+  | 'VISION_UNSUPPORTED'
   | 'PARSE_ERROR'
   | 'ABORTED'
   | 'TIMEOUT'
@@ -148,7 +150,7 @@ interface GeminiListModelsResponse {
   }>;
 }
 
-interface HttpCallResult {
+export interface HttpCallResult {
   status: number;
   ok: boolean;
   bodyText: string;
@@ -209,18 +211,22 @@ export function getThinkingConfigForModel(
   return undefined;
 }
 
-async function performGeminiRequest(
+export async function performAiHttpRequest(
   params: {
     url: string;
     method: 'GET' | 'POST';
     apiKey: string;
+    authMode?: 'gemini' | 'bearer';
     body?: string;
     timeoutMs?: number;
+    providerLabel?: string;
   },
   fetchImpl?: typeof fetch,
   signal?: AbortSignal
 ): Promise<HttpCallResult> {
   const timeoutMs = params.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
+  const authMode = params.authMode ?? 'gemini';
+  const providerLabel = params.providerLabel ?? (authMode === 'bearer' ? 'DeepSeek API' : 'Gemini API');
   const startedAt = Date.now();
 
   if (signal?.aborted) {
@@ -233,6 +239,7 @@ async function performGeminiRequest(
         url: params.url,
         method: params.method,
         apiKey: params.apiKey,
+        authMode,
         body: params.body,
         connectTimeoutMs: Math.min(10_000, timeoutMs),
         readTimeoutMs: timeoutMs,
@@ -245,7 +252,7 @@ async function performGeminiRequest(
       throw new GeminiReceiptError('ABORTED', 'Receipt scan cancelled');
     }
     if (res.timedOut) {
-      throw new GeminiReceiptError('TIMEOUT', 'Gemini API request timed out');
+      throw new GeminiReceiptError('TIMEOUT', `${providerLabel} request timed out`);
     }
     if (res.networkError) {
       throw new GeminiReceiptError('NETWORK_ERROR', res.message || 'Network connection failed');
@@ -274,9 +281,10 @@ async function performGeminiRequest(
   signal?.addEventListener('abort', forwardAbort, { once: true });
 
   try {
-    const headers: Record<string, string> = {
-      'x-goog-api-key': params.apiKey,
-    };
+    const headers: Record<string, string> =
+      authMode === 'bearer'
+        ? { Authorization: `Bearer ${params.apiKey}` }
+        : { 'x-goog-api-key': params.apiKey };
     if (params.method === 'POST') {
       headers['Content-Type'] = 'application/json';
     }
@@ -305,7 +313,7 @@ async function performGeminiRequest(
     };
   } catch (err) {
     if (timedOut) {
-      throw new GeminiReceiptError('TIMEOUT', 'Gemini API request timed out');
+      throw new GeminiReceiptError('TIMEOUT', `${providerLabel} request timed out`);
     }
     if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       throw new GeminiReceiptError('ABORTED', 'Receipt scan cancelled');
@@ -318,6 +326,24 @@ async function performGeminiRequest(
     clearTimeout(timer);
     signal?.removeEventListener('abort', forwardAbort);
   }
+}
+
+function performGeminiRequest(
+  params: {
+    url: string;
+    method: 'GET' | 'POST';
+    apiKey: string;
+    body?: string;
+    timeoutMs?: number;
+  },
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal
+): Promise<HttpCallResult> {
+  return performAiHttpRequest(
+    { ...params, authMode: 'gemini', providerLabel: 'Gemini API' },
+    fetchImpl,
+    signal
+  );
 }
 
 async function sendGenerateContentWithSelfHeal(
@@ -526,7 +552,12 @@ export async function testGeminiConnection(
   };
 }
 
-function buildReceiptPrompt(params: AnalyzeReceiptParams): string {
+export function buildReceiptPrompt(params: {
+  categories: Category[];
+  currency: CurrencyCode;
+  language: LanguageCode;
+  todayIso: string;
+}): string {
   const activeCategories = params.categories.filter((c) => !c.isArchived);
   const categoryLines = activeCategories
     .map((c) => `- id: "${c.id}" | type: ${c.type} | name: "${c.name}"`)
@@ -598,6 +629,60 @@ function parseRawAmount(raw: unknown): number | null {
   return null;
 }
 
+export function parseReceiptAiText(
+  textPart: string,
+  params: Pick<AnalyzeReceiptParams, 'categories' | 'todayIso'>,
+  startedAt: number
+): ReceiptAiResult {
+  let parsed: Record<string, unknown>;
+  try {
+    const cleanJson = stripJsonCodeFences(textPart);
+    parsed = JSON.parse(cleanJson) as Record<string, unknown>;
+  } catch {
+    throw new GeminiReceiptError('PARSE_ERROR', 'Unable to parse AI JSON output');
+  }
+
+  const txType: 'EXPENSE' | 'INCOME' = parsed.type === 'INCOME' ? 'INCOME' : 'EXPENSE';
+  const amount = parseRawAmount(parsed.amount);
+
+  const requestedCatId = typeof parsed.categoryId === 'string' ? parsed.categoryId.trim() : '';
+  const validCat = params.categories.find(
+    (c) => !c.isArchived && c.id === requestedCatId && c.type === txType
+  );
+  const categoryId = validCat ? validCat.id : null;
+
+  const rawDate = typeof parsed.txDate === 'string' ? parsed.txDate.trim() : '';
+  const txDate = isValidIsoDate(rawDate) ? rawDate : params.todayIso;
+
+  const merchant =
+    typeof parsed.merchant === 'string' ? parsed.merchant.trim().slice(0, 48) : '';
+  const summary =
+    typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 70) : '';
+
+  let note = '';
+  if (merchant && summary && !summary.toLowerCase().includes(merchant.toLowerCase())) {
+    note = `${merchant} - ${summary}`;
+  } else {
+    note = merchant || summary;
+  }
+  note = note.slice(0, 120).trim();
+
+  const confidence: 'high' | 'medium' | 'low' =
+    parsed.confidence === 'high' || parsed.confidence === 'low' ? parsed.confidence : 'medium';
+
+  return {
+    type: txType,
+    amount,
+    categoryId,
+    txDate,
+    merchant,
+    summary,
+    note,
+    confidence,
+    aiMs: Math.max(1, Date.now() - startedAt),
+  };
+}
+
 export async function analyzeReceiptWithGemini(
   params: AnalyzeReceiptParams,
   fetchImpl?: typeof fetch,
@@ -659,53 +744,7 @@ export async function analyzeReceiptWithGemini(
     throw new GeminiReceiptError('PARSE_ERROR', 'Gemini returned an empty response');
   }
 
-  let parsed: Record<string, unknown>;
-  try {
-    const cleanJson = stripJsonCodeFences(textPart);
-    parsed = JSON.parse(cleanJson) as Record<string, unknown>;
-  } catch {
-    throw new GeminiReceiptError('PARSE_ERROR', 'Unable to parse Gemini JSON output');
-  }
-
-  const txType: 'EXPENSE' | 'INCOME' = parsed.type === 'INCOME' ? 'INCOME' : 'EXPENSE';
-  const amount = parseRawAmount(parsed.amount);
-
-  const requestedCatId = typeof parsed.categoryId === 'string' ? parsed.categoryId.trim() : '';
-  const validCat = params.categories.find(
-    (c) => !c.isArchived && c.id === requestedCatId && c.type === txType
-  );
-  const categoryId = validCat ? validCat.id : null;
-
-  const rawDate = typeof parsed.txDate === 'string' ? parsed.txDate.trim() : '';
-  const txDate = isValidIsoDate(rawDate) ? rawDate : params.todayIso;
-
-  const merchant =
-    typeof parsed.merchant === 'string' ? parsed.merchant.trim().slice(0, 48) : '';
-  const summary =
-    typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 70) : '';
-
-  let note = '';
-  if (merchant && summary && !summary.toLowerCase().includes(merchant.toLowerCase())) {
-    note = `${merchant} - ${summary}`;
-  } else {
-    note = merchant || summary;
-  }
-  note = note.slice(0, 120).trim();
-
-  const confidence: 'high' | 'medium' | 'low' =
-    parsed.confidence === 'high' || parsed.confidence === 'low' ? parsed.confidence : 'medium';
-
-  return {
-    type: txType,
-    amount,
-    categoryId,
-    txDate,
-    merchant,
-    summary,
-    note,
-    confidence,
-    aiMs: Math.max(1, Date.now() - startedAt),
-  };
+  return parseReceiptAiText(textPart, params, startedAt);
 }
 
 const RETRIABLE_MODEL_ERROR_CODES = new Set<GeminiErrorCode>([

@@ -11,6 +11,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  fetchAvailableDeepSeekModels,
+  getDeepSeekModelDisplayName,
+  testDeepSeekConnection,
+} from '../../domain/deepseekReceiptService';
+import {
   fetchAvailableGeminiModels,
   GeminiReceiptError,
   getGeminiModelDisplayName,
@@ -20,11 +25,14 @@ import {
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import {
+  clearDeepSeekApiKey,
   clearGeminiApiKey,
   formatStorageBytes,
+  getProviderApiKey,
   getReceiptStorageStats,
   loadGeminiAiConfig,
   saveGeminiAiConfig,
+  type AiProviderId,
   type GeminiAiConfig,
   type ReceiptCompressionMode,
   type ReceiptStorageStats,
@@ -38,7 +46,9 @@ export function GeminiSettingsCard() {
   const { t } = useI18n();
 
   const [config, setConfig] = useState<GeminiAiConfig>(() => loadGeminiAiConfig());
-  const [keyInput, setKeyInput] = useState<string>(() => loadGeminiAiConfig().apiKey);
+  const [keyInput, setKeyInput] = useState<string>(() =>
+    getProviderApiKey(loadGeminiAiConfig())
+  );
   const [showKey, setShowKey] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showModelPicker, setShowModelPicker] = useState(false);
@@ -71,57 +81,119 @@ export function GeminiSettingsCard() {
     };
   }, []);
 
-  const hasSavedKey = config.apiKey.trim().length > 0;
+  const activeProvider: AiProviderId = config.activeProvider;
+  const isDeepSeek = activeProvider === 'deepseek';
+  const hasGeminiKey = config.apiKey.trim().length > 0;
+  const hasDeepSeekKey = config.deepseekApiKey.trim().length > 0;
+  const hasActiveKey = isDeepSeek ? hasDeepSeekKey : hasGeminiKey;
+  const providerLabel = isDeepSeek ? t('ai.providerDeepSeek') : t('ai.providerGemini');
+
+  const activeModelDisplay = isDeepSeek
+    ? getDeepSeekModelDisplayName(config.deepseekModel, config.deepseekSyncedModels)
+    : getGeminiModelDisplayName(config.model, config.syncedModels);
+
+  const handleSelectProvider = (provider: AiProviderId) => {
+    if (provider === activeProvider) return;
+    const next = saveGeminiAiConfig({ activeProvider: provider });
+    setConfig(next);
+    setKeyInput(getProviderApiKey(next, provider));
+    setStatusMsg(null);
+  };
 
   const handleSaveKey = () => {
-    const next = saveGeminiAiConfig({ apiKey: keyInput });
+    const next = isDeepSeek
+      ? saveGeminiAiConfig({ deepseekApiKey: keyInput })
+      : saveGeminiAiConfig({ apiKey: keyInput });
     setConfig(next);
-    setKeyInput(next.apiKey);
-    setStatusMsg({ ok: true, text: t('gemini.keySavedToast') });
+    setKeyInput(getProviderApiKey(next, activeProvider));
+    setStatusMsg({
+      ok: true,
+      text: isDeepSeek ? t('ai.deepseekKeySavedToast') : t('gemini.keySavedToast'),
+    });
   };
 
   const handleClearKey = () => {
-    const next = clearGeminiApiKey();
+    const next = isDeepSeek ? clearDeepSeekApiKey() : clearGeminiApiKey();
     setConfig(next);
     setKeyInput('');
-    setStatusMsg({ ok: true, text: t('gemini.keyClearedToast') });
+    setStatusMsg({
+      ok: true,
+      text: isDeepSeek ? t('ai.deepseekKeyClearedToast') : t('gemini.keyClearedToast'),
+    });
   };
 
   const handleTest = async () => {
-    const candidate = keyInput.trim() || config.apiKey;
+    const candidate = keyInput.trim() || getProviderApiKey(config, activeProvider);
     if (!candidate) {
-      setStatusMsg({ ok: false, text: t('receipt.errMissingKey') });
+      setStatusMsg({
+        ok: false,
+        text: t('receipt.errMissingKeyProvider', { provider: providerLabel }),
+      });
       return;
     }
     setTesting(true);
     setStatusMsg(null);
     try {
-      const targetModel = resolveLiveModelId(config.model, config.syncedModels);
-      const res = await testGeminiConnection(candidate, targetModel);
-      setStatusMsg({ ok: true, text: t('gemini.testSuccess', { ms: res.latencyMs }) });
-      try {
-        const models = await fetchAvailableGeminiModels(candidate);
-        if (models.length > 0) {
-          setConfig(saveGeminiAiConfig({ syncedModels: models }));
+      if (isDeepSeek) {
+        const res = await testDeepSeekConnection(candidate, config.deepseekModel);
+        setStatusMsg({ ok: true, text: t('gemini.testSuccess', { ms: res.latencyMs }) });
+        try {
+          const models = await fetchAvailableDeepSeekModels(candidate);
+          if (models.length > 0) {
+            setConfig(saveGeminiAiConfig({ deepseekSyncedModels: models }));
+          }
+        } catch {
+          // silent best-effort model sync after connection test
         }
-      } catch {
-        // silent best-effort model sync after connection test
+      } else {
+        const targetModel = resolveLiveModelId(config.model, config.syncedModels);
+        const res = await testGeminiConnection(candidate, targetModel);
+        setStatusMsg({ ok: true, text: t('gemini.testSuccess', { ms: res.latencyMs }) });
+        try {
+          const models = await fetchAvailableGeminiModels(candidate);
+          if (models.length > 0) {
+            setConfig(saveGeminiAiConfig({ syncedModels: models }));
+          }
+        } catch {
+          // silent best-effort model sync after connection test
+        }
       }
     } catch (err) {
       const code = err instanceof GeminiReceiptError ? err.code : 'UNKNOWN';
-      setStatusMsg({ ok: false, text: t(getGeminiErrorTranslationKey(code)) });
+      if (code === 'MISSING_KEY') {
+        setStatusMsg({
+          ok: false,
+          text: t('receipt.errMissingKeyProvider', { provider: providerLabel }),
+        });
+      } else if (code === 'INVALID_KEY') {
+        setStatusMsg({
+          ok: false,
+          text: t('receipt.errInvalidKeyProvider', { provider: providerLabel }),
+        });
+      } else {
+        setStatusMsg({ ok: false, text: t(getGeminiErrorTranslationKey(code)) });
+      }
     } finally {
       setTesting(false);
     }
   };
 
-  const handleModelChange = (model: string) => {
-    const next = saveGeminiAiConfig({ model });
+  const handleModelChange = (model: string, provider: AiProviderId) => {
+    const next =
+      provider === 'deepseek'
+        ? saveGeminiAiConfig({ activeProvider: 'deepseek', deepseekModel: model })
+        : saveGeminiAiConfig({ activeProvider: 'gemini', model });
     setConfig(next);
+    setKeyInput(getProviderApiKey(next, provider));
   };
 
   const handleAutoFallbackToggle = (autoFallback: boolean) => {
     const next = saveGeminiAiConfig({ autoFallback });
+    setConfig(next);
+  };
+
+  const handleCrossProviderFallbackToggle = (crossProviderFallback: boolean) => {
+    const next = saveGeminiAiConfig({ crossProviderFallback });
     setConfig(next);
   };
 
@@ -159,13 +231,45 @@ export function GeminiSettingsCard() {
           </div>
           <span
             className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-              hasSavedKey
+              hasActiveKey
                 ? 'bg-emerald-50 text-income ring-1 ring-emerald-200'
                 : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
             }`}
           >
-            {hasSavedKey ? t('gemini.statusConfigured') : t('gemini.statusNotConfigured')}
+            {hasActiveKey ? t('gemini.statusConfigured') : t('gemini.statusNotConfigured')}
           </span>
+        </div>
+
+        {/* Provider Switcher Tabs: Gemini vs DeepSeek */}
+        <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1">
+          {(
+            [
+              { id: 'gemini' as const, label: t('ai.providerGemini'), configured: hasGeminiKey },
+              { id: 'deepseek' as const, label: t('ai.providerDeepSeek'), configured: hasDeepSeekKey },
+            ] as const
+          ).map((prov) => {
+            const selected = activeProvider === prov.id;
+            return (
+              <button
+                key={prov.id}
+                type="button"
+                data-testid={`ai-provider-tab-${prov.id}`}
+                onClick={() => handleSelectProvider(prov.id)}
+                className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                  selected
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 active:text-slate-700'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    prov.configured ? 'bg-emerald-500' : 'bg-slate-300'
+                  }`}
+                />
+                <span>{prov.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Open Step-by-step Guide */}
@@ -176,13 +280,13 @@ export function GeminiSettingsCard() {
           className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-blue-50 px-3 py-2 text-xs font-bold text-transfer ring-1 ring-blue-200/80 active:scale-[0.99]"
         >
           <HelpCircle className="h-3.5 w-3.5" />
-          <span>{t('gemini.openGuideBtn')}</span>
+          <span>{isDeepSeek ? t('ai.deepseekOpenGuideBtn') : t('gemini.openGuideBtn')}</span>
         </button>
 
         {/* API Key Input & Actions */}
         <div className="space-y-2">
           <label className="block text-[11px] font-semibold text-slate-500">
-            {t('gemini.apiKeyLabel')}
+            {isDeepSeek ? t('ai.deepseekKeyLabel') : t('gemini.apiKeyLabel')}
           </label>
           <div className="relative">
             <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -191,7 +295,9 @@ export function GeminiSettingsCard() {
               data-testid="settings-gemini-key-input"
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
-              placeholder={t('gemini.apiKeyPlaceholder')}
+              placeholder={
+                isDeepSeek ? t('ai.deepseekKeyPlaceholder') : t('gemini.apiKeyPlaceholder')
+              }
               className="w-full rounded-2xl bg-slate-50 py-2.5 pl-8 pr-9 text-xs text-slate-900 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
             />
             <button
@@ -223,7 +329,7 @@ export function GeminiSettingsCard() {
               {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{testing ? t('gemini.testingBtn') : t('gemini.testBtn')}</span>
             </button>
-            {hasSavedKey && (
+            {hasActiveKey && (
               <button
                 type="button"
                 onClick={handleClearKey}
@@ -264,9 +370,7 @@ export function GeminiSettingsCard() {
               </div>
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-transfer shadow-sm ring-1 ring-slate-200/80">
-              <span className="max-w-[140px] truncate">
-                {getGeminiModelDisplayName(config.model, config.syncedModels)}
-              </span>
+              <span className="max-w-[155px] truncate">{activeModelDisplay}</span>
               <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
             </span>
           </button>
@@ -344,33 +448,44 @@ export function GeminiSettingsCard() {
       {showModelPicker && (
         <GeminiModelPickerModal
           config={config}
-          onSelectModel={(modelId) => {
-            handleModelChange(modelId);
+          initialProvider={activeProvider}
+          onSelectModel={(modelId, provider) => {
+            handleModelChange(modelId, provider);
             setShowModelPicker(false);
           }}
           onToggleAutoFallback={handleAutoFallbackToggle}
+          onToggleCrossProviderFallback={handleCrossProviderFallbackToggle}
           onConfigChange={(next) => setConfig(next)}
           onClose={() => {
             setShowModelPicker(false);
-            setConfig(loadGeminiAiConfig());
+            const updated = loadGeminiAiConfig();
+            setConfig(updated);
+            setKeyInput(getProviderApiKey(updated));
           }}
         />
       )}
 
       {showGuide && (
         <GeminiGuideModal
+          initialProvider={activeProvider}
           onClose={() => {
             setShowGuide(false);
             const updated = loadGeminiAiConfig();
             setConfig(updated);
-            setKeyInput(updated.apiKey);
+            setKeyInput(getProviderApiKey(updated));
           }}
-          onSaved={(savedKey) => {
+          onSaved={(savedKey, savedProvider) => {
             const updated = loadGeminiAiConfig();
             setConfig(updated);
             setKeyInput(savedKey);
             setShowGuide(false);
-            setStatusMsg({ ok: true, text: t('gemini.keySavedToast') });
+            setStatusMsg({
+              ok: true,
+              text:
+                savedProvider === 'deepseek'
+                  ? t('ai.deepseekKeySavedToast')
+                  : t('gemini.keySavedToast'),
+            });
           }}
         />
       )}
