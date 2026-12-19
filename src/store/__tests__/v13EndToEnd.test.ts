@@ -45,11 +45,14 @@ describe('v1.3 End-to-End Integration Flow', () => {
     });
     expect(store.getState().dueRecurringTemplates.some((r) => r.id === salaryRec.id)).toBe(true);
 
+    const emittedJobs: unknown[] = [];
+    const unsub = store.getState().subscribeSimulationJobs((j) => emittedJobs.push(j));
     await store.getState().applyDueRecurring(salaryRec.id);
+    unsub();
 
     let state = store.getState();
     expect(state.totalSummary.totalAssets).toBe(20_000_000);
-    expect(state.floatingJobs.length).toBeGreaterThanOrEqual(1);
+    expect(emittedJobs.length).toBeGreaterThanOrEqual(1);
     const totalHandled = state.staffStats.reduce((sum, s) => sum + s.handledCount, 0);
     const totalVolume = state.staffStats.reduce((sum, s) => sum + s.handledVolume, 0);
     expect(totalHandled).toBe(1);

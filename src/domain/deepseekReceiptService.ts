@@ -7,6 +7,7 @@ import {
   type GeminiAiConfig,
   type SyncedGeminiModel,
 } from '../utils/receiptMedia';
+import { runModelFallbackLoop } from './receiptAiCore';
 import {
   analyzeReceiptWithAutoFallback,
   buildReceiptPrompt,
@@ -390,13 +391,6 @@ export function buildDeepSeekFallbackChain(
   return available.length > 0 ? available : [cleanPrimary];
 }
 
-const RETRIABLE_DEEPSEEK_ERRORS = new Set<GeminiErrorCode>([
-  'QUOTA_EXCEEDED',
-  'MODEL_UNAVAILABLE',
-  'SERVICE_OVERLOADED',
-  'TIMEOUT',
-]);
-
 export async function analyzeReceiptWithDeepSeekFallback(
   params: AnalyzeReceiptWithFallbackParams,
   fetchImpl?: typeof fetch,
@@ -409,52 +403,15 @@ export async function analyzeReceiptWithDeepSeekFallback(
       ? [primary]
       : buildDeepSeekFallbackChain(primary, syncedModels, params.modelCooldowns ?? {});
 
-  const attemptedModels: string[] = [];
-  let lastError: GeminiReceiptError | null = null;
-
-  for (let idx = 0; idx < candidates.length; idx++) {
-    const candidate = candidates[idx];
-    attemptedModels.push(candidate);
-    try {
-      const result = await analyzeReceiptWithDeepSeek(
-        {
-          ...params,
-          model: candidate,
-        },
-        fetchImpl,
-        signal
-      );
-      return {
-        ...result,
-        usedModel: candidate,
-        switchedFromModel: attemptedModels.length > 1 ? attemptedModels[0] : null,
-        attemptedModels,
-      };
-    } catch (err) {
-      const dsErr =
-        err instanceof GeminiReceiptError
-          ? err
-          : new GeminiReceiptError('UNKNOWN', 'DeepSeek request failed');
-      lastError = dsErr;
-
-      if (!RETRIABLE_DEEPSEEK_ERRORS.has(dsErr.code)) {
-        throw dsErr;
-      }
-
-      params.onModelCooldown?.(candidate, dsErr.code);
-
-      const nextCandidate = candidates[idx + 1];
-      if (!nextCandidate) {
-        throw dsErr;
-      }
-      params.onModelSwitch?.(candidate, nextCandidate);
-    }
-  }
-
-  throw (
-    lastError ??
-    new GeminiReceiptError('QUOTA_EXCEEDED', 'All configured DeepSeek models failed')
-  );
+  return runModelFallbackLoop({
+    candidates,
+    unknownErrorMessage: 'DeepSeek request failed',
+    exhaustedErrorMessage: 'All configured DeepSeek models failed',
+    runCandidate: (candidate) =>
+      analyzeReceiptWithDeepSeek({ ...params, model: candidate }, fetchImpl, signal),
+    onModelCooldown: params.onModelCooldown,
+    onModelSwitch: params.onModelSwitch,
+  });
 }
 
 export interface AnalyzeReceiptWithProviderParams {

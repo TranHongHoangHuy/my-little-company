@@ -24,6 +24,8 @@ describe('useAppStore integration', () => {
     expect(state.companyState?.level).toBe(1);
 
     // Save income +15.000.000 đ
+    const emittedJobs: Array<{ floatingText: { text: string } }> = [];
+    const unsub = state.subscribeSimulationJobs((job) => emittedJobs.push(job));
     const salary = await state.saveTransaction({
       type: 'INCOME',
       amount: 15_000_000,
@@ -32,11 +34,12 @@ describe('useAppStore integration', () => {
       txDate: today,
       note: 'Lương',
     });
+    unsub();
 
     state = store.getState();
     expect(state.totalSummary.totalAssets).toBe(15_000_000);
-    expect(state.floatingJobs).toHaveLength(1);
-    expect(state.floatingJobs[0].floatingText.text).toBe('+15.000.000 đ');
+    expect(emittedJobs).toHaveLength(1);
+    expect(emittedJobs[0].floatingText.text).toBe('+15.000.000 đ');
 
     // Edit salary to 12.000.000 đ
     await state.saveTransaction(

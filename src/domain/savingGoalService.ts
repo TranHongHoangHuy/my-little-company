@@ -74,8 +74,8 @@ export class SavingGoalService {
     return rows.map(mapGoalRow);
   }
 
-  async getGoalById(id: string): Promise<SavingGoalView | null> {
-    const rows = await this.driver.query<SavingGoalRow>(
+  async getGoalById(id: string, db: ISqliteDriver = this.driver): Promise<SavingGoalView | null> {
+    const rows = await db.query<SavingGoalRow>(
       `${GOAL_SELECT_SQL} WHERE g.id = ?`,
       [id]
     );
@@ -94,8 +94,9 @@ export class SavingGoalService {
     if (!name || name.length > 50) {
       throw new Error('Tên mục tiêu tiết kiệm phải từ 1 đến 50 ký tự');
     }
-    if (!Number.isSafeInteger(input.targetAmount) || input.targetAmount < 10_000) {
-      throw new Error('Số tiền mục tiêu tối thiểu là 10.000 đ');
+    const minGoalAmount = getActiveCurrencySpec().minGoalAmount;
+    if (!Number.isSafeInteger(input.targetAmount) || input.targetAmount < minGoalAmount) {
+      throw new Error(`Số tiền mục tiêu tối thiểu là ${formatActiveMoney(minGoalAmount)}`);
     }
 
     const account = await this.accounts.getAccountById(input.accountId);
@@ -121,28 +122,30 @@ export class SavingGoalService {
     const isCompleted = initialAmount >= input.targetAmount;
     const id = `goal_${crypto.randomUUID()}`;
 
-    await this.driver.run(
-      `INSERT INTO saving_goals
-       (id, name, target_amount, current_amount, icon, color, account_id, completed_at, reward_claimed, is_archived, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      [
-        id,
-        name,
-        input.targetAmount,
-        initialAmount,
-        icon,
-        color,
-        input.accountId,
-        isCompleted ? now : null,
-        isCompleted ? 1 : 0,
-        now,
-        now,
-      ]
-    );
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO saving_goals
+         (id, name, target_amount, current_amount, icon, color, account_id, completed_at, reward_claimed, is_archived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        [
+          id,
+          name,
+          input.targetAmount,
+          initialAmount,
+          icon,
+          color,
+          input.accountId,
+          isCompleted ? now : null,
+          isCompleted ? 1 : 0,
+          now,
+          now,
+        ]
+      );
 
-    if (isCompleted) {
-      await this.progression.grantBonusReward(GOAL_COMPLETE_XP, GOAL_COMPLETE_COINS);
-    }
+      if (isCompleted) {
+        await this.progression.grantBonusReward(GOAL_COMPLETE_XP, GOAL_COMPLETE_COINS, tx);
+      }
+    });
 
     const created = await this.getGoalById(id);
     if (!created) throw new Error('Không thể tạo mục tiêu tiết kiệm');
@@ -169,10 +172,11 @@ export class SavingGoalService {
       throw new Error('Tên mục tiêu tiết kiệm phải từ 1 đến 50 ký tự');
     }
 
+    const minGoalAmount = getActiveCurrencySpec().minGoalAmount;
     const nextTarget =
       input.targetAmount !== undefined ? input.targetAmount : existing.targetAmount;
-    if (!Number.isSafeInteger(nextTarget) || nextTarget < 10_000) {
-      throw new Error('Số tiền mục tiêu tối thiểu là 10.000 đ');
+    if (!Number.isSafeInteger(nextTarget) || nextTarget < minGoalAmount) {
+      throw new Error(`Số tiền mục tiêu tối thiểu là ${formatActiveMoney(minGoalAmount)}`);
     }
 
     const nextAccountId = input.accountId ?? existing.accountId;
@@ -216,46 +220,52 @@ export class SavingGoalService {
       throw new Error('Số tiền nạp vào hũ phải là số nguyên dương');
     }
 
-    const goal = await this.getGoalById(id);
-    if (!goal || goal.isArchived) {
-      throw new Error('Không tìm thấy mục tiêu tiết kiệm');
-    }
+    const txResult = await this.driver.transaction(async (tx) => {
+      const goal = await this.getGoalById(id, tx);
+      if (!goal || goal.isArchived) {
+        throw new Error('Không tìm thấy mục tiêu tiết kiệm');
+      }
 
-    const account = await this.accounts.getAccountById(goal.accountId);
-    if (!account) {
-      throw new Error('Ví liên kết không tồn tại');
-    }
+      const account = await this.accounts.getAccountById(goal.accountId, tx);
+      if (!account) {
+        throw new Error('Ví liên kết không tồn tại');
+      }
 
-    const available = account.availableBalance ?? account.balance;
-    if (amount > available) {
-      throw new Error('Số dư khả dụng trong ví không đủ để nạp vào hũ tiết kiệm');
-    }
+      const available = account.availableBalance ?? account.balance;
+      if (amount > available) {
+        throw new Error('Số dư khả dụng trong ví không đủ để nạp vào hũ tiết kiệm');
+      }
 
-    const nextAmount = goal.currentAmount + amount;
-    const reachedTarget = nextAmount >= goal.targetAmount;
-    const justCompleted = reachedTarget && !goal.rewardClaimed;
-    const now = new Date().toISOString();
+      const nextAmount = goal.currentAmount + amount;
+      const reachedTarget = nextAmount >= goal.targetAmount;
+      const justCompleted = reachedTarget && !goal.rewardClaimed;
+      const now = new Date().toISOString();
 
-    await this.driver.run(
-      `UPDATE saving_goals
-       SET current_amount = ?,
-           completed_at = ?,
-           reward_claimed = ?,
-           updated_at = ?
-       WHERE id = ?`,
-      [
-        nextAmount,
-        reachedTarget ? goal.completedAt ?? now : null,
-        justCompleted || goal.rewardClaimed ? 1 : 0,
-        now,
-        id,
-      ]
-    );
+      await tx.run(
+        `UPDATE saving_goals
+         SET current_amount = ?,
+             completed_at = ?,
+             reward_claimed = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        [
+          nextAmount,
+          reachedTarget ? goal.completedAt ?? now : null,
+          justCompleted || goal.rewardClaimed ? 1 : 0,
+          now,
+          id,
+        ]
+      );
 
-    let reward: RewardOutcome | null = null;
-    if (justCompleted) {
-      reward = await this.progression.grantBonusReward(GOAL_COMPLETE_XP, GOAL_COMPLETE_COINS);
-    }
+      let reward: RewardOutcome | null = null;
+      if (justCompleted) {
+        reward = await this.progression.grantBonusReward(GOAL_COMPLETE_XP, GOAL_COMPLETE_COINS, tx);
+      }
+
+      const updated = await this.getGoalById(id, tx);
+      if (!updated) throw new Error('Không thể đọc lại hũ tiết kiệm');
+      return { updated, accountType: account.type, justCompleted, reward };
+    });
 
     const spec = getActiveCurrencySpec();
     const evt: OfficeJobEvent = {
@@ -263,15 +273,15 @@ export class SavingGoalService {
       transactionId: id,
       txType: 'TRANSFER',
       amount,
-      tier: justCompleted
+      tier: txResult.justCompleted
         ? 'LARGE'
         : amount >= spec.tierLargeThreshold
           ? 'MEDIUM'
           : 'SMALL',
-      carryVisual: justCompleted ? 'SUITCASE_CASH' : 'CASH_STACK',
-      route: account.type === 'CASH' ? ['RECEPTION', 'VAULT'] : ['TREASURY', 'VAULT'],
+      carryVisual: txResult.justCompleted ? 'SUITCASE_CASH' : 'CASH_STACK',
+      route: txResult.accountType === 'CASH' ? ['RECEPTION', 'VAULT'] : ['TREASURY', 'VAULT'],
       floatingText: {
-        text: justCompleted
+        text: txResult.justCompleted
           ? t('sim.goalCompletedFloating')
           : t('sim.goalAllocateFloating', { amount: formatActiveMoney(amount) }),
         tone: 'INCOME',
@@ -280,9 +290,7 @@ export class SavingGoalService {
     };
     this.bus?.emit(evt);
 
-    const updated = await this.getGoalById(id);
-    if (!updated) throw new Error('Không thể đọc lại hũ tiết kiệm');
-    return { goal: updated, justCompleted, reward };
+    return { goal: txResult.updated, justCompleted: txResult.justCompleted, reward: txResult.reward };
   }
 
   async withdrawFromGoal(id: string, amount: number): Promise<SavingGoalView> {

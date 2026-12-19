@@ -105,9 +105,9 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
   const currentVersion = rows.length > 0 ? Number(rows[0].version) : 0;
 
   if (currentVersion < 1) {
-    await driver.transaction(async () => {
-      await driver.exec(MIGRATION_V1);
-      await driver.run(
+    await driver.transaction(async (tx) => {
+      await tx.exec(MIGRATION_V1);
+      await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [1, new Date().toISOString()]
       );
@@ -118,14 +118,14 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
     const colRows = await driver.query<{ name: string }>('PRAGMA table_info(categories)');
     const hasIsArchived = colRows.some((c) => c.name === 'is_archived');
 
-    await driver.transaction(async () => {
+    await driver.transaction(async (tx) => {
       if (!hasIsArchived) {
-        await driver.exec(
+        await tx.exec(
           'ALTER TABLE categories ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1));'
         );
       }
 
-      await driver.exec(`
+      await tx.exec(`
         CREATE TABLE IF NOT EXISTS saving_goals (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
@@ -177,7 +177,7 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
         );
       `);
 
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [2, new Date().toISOString()]
       );
@@ -188,9 +188,9 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
     const csCols = await driver.query<{ name: string }>('PRAGMA table_info(company_state)');
     const hasHuddleCol = csCols.some((c) => c.name === 'last_huddle_date');
 
-    await driver.transaction(async () => {
+    await driver.transaction(async (tx) => {
       if (!hasHuddleCol) {
-        await driver.exec(`
+        await tx.exec(`
           CREATE TABLE company_state_v3 (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             level INTEGER NOT NULL DEFAULT 1 CHECK (level BETWEEN 1 AND 7),
@@ -213,7 +213,7 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
         `);
       }
 
-      await driver.exec(`
+      await tx.exec(`
         CREATE TABLE IF NOT EXISTS debts (
           id TEXT PRIMARY KEY,
           type TEXT NOT NULL CHECK (type IN ('LEND', 'BORROW')),
@@ -248,7 +248,7 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_debt_repay_debt ON debt_repayments(debt_id);
       `);
 
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [3, new Date().toISOString()]
       );
@@ -260,14 +260,14 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
     const hasReceiptUri = txCols.some((c) => c.name === 'receipt_uri');
     const hasReceiptSource = txCols.some((c) => c.name === 'receipt_source');
 
-    await driver.transaction(async () => {
+    await driver.transaction(async (tx) => {
       if (!hasReceiptUri) {
-        await driver.exec('ALTER TABLE transactions ADD COLUMN receipt_uri TEXT NULL;');
+        await tx.exec('ALTER TABLE transactions ADD COLUMN receipt_uri TEXT NULL;');
       }
       if (!hasReceiptSource) {
-        await driver.exec('ALTER TABLE transactions ADD COLUMN receipt_source TEXT NULL;');
+        await tx.exec('ALTER TABLE transactions ADD COLUMN receipt_source TEXT NULL;');
       }
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [4, new Date().toISOString()]
       );

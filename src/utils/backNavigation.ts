@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 export type BackHandler = () => boolean;
 
 const modalBackHandlers: BackHandler[] = [];
@@ -18,6 +20,22 @@ export function registerBackHandler(handler: BackHandler): () => void {
 
 export function clearBackHandlers(): void {
   modalBackHandlers.length = 0;
+}
+
+/**
+ * Registers a LIFO Android hardware back handler while a modal/drawer is open.
+ */
+export function useModalBackHandler(open: boolean, onClose: () => void): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    return registerBackHandler(() => {
+      onCloseRef.current();
+      return true;
+    });
+  }, [open]);
 }
 
 export type BackPressAction =

@@ -57,8 +57,8 @@ describe('AppDatabase migrations & seed', () => {
 
   it('rolls back failed transactions cleanly', async () => {
     await expect(
-      db.driver.transaction(async () => {
-        await db.driver.run(
+      db.driver.transaction(async (tx) => {
+        await tx.run(
           "INSERT INTO accounts (id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at) VALUES ('acc_tmp', 'Tạm', 'CASH', 50000, '#000', 'wallet', 0, 99, '2026-12-02')"
         );
         throw new Error('force rollback');

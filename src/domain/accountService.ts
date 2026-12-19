@@ -26,17 +26,59 @@ const ACCOUNT_SELECT_SQL = `
     a.id, a.name, a.type, a.initial_balance, a.color, a.icon, a.is_archived, a.sort_order, a.created_at,
     (
       a.initial_balance
-      + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'INCOME'), 0)
-      - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'EXPENSE'), 0)
-      + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.to_account_id = a.id AND t.type = 'TRANSFER'), 0)
-      - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.account_id = a.id AND t.type = 'TRANSFER'), 0)
-      - COALESCE((SELECT SUM(d.principal_amount) FROM debts d WHERE d.account_id = a.id AND d.type = 'LEND' AND d.is_archived = 0), 0)
-      + COALESCE((SELECT SUM(d.principal_amount) FROM debts d WHERE d.account_id = a.id AND d.type = 'BORROW' AND d.is_archived = 0), 0)
-      + COALESCE((SELECT SUM(dr.amount) FROM debt_repayments dr JOIN debts d ON d.id = dr.debt_id WHERE dr.account_id = a.id AND d.type = 'LEND' AND d.is_archived = 0), 0)
-      - COALESCE((SELECT SUM(dr.amount) FROM debt_repayments dr JOIN debts d ON d.id = dr.debt_id WHERE dr.account_id = a.id AND d.type = 'BORROW' AND d.is_archived = 0), 0)
+      + COALESCE(tx_src.income_sum, 0)
+      - COALESCE(tx_src.expense_sum, 0)
+      + COALESCE(tx_dst.transfer_in_sum, 0)
+      - COALESCE(tx_src.transfer_out_sum, 0)
+      - COALESCE(debt_agg.lend_sum, 0)
+      + COALESCE(debt_agg.borrow_sum, 0)
+      + COALESCE(repay_agg.lend_repay_sum, 0)
+      - COALESCE(repay_agg.borrow_repay_sum, 0)
     ) AS balance,
-    COALESCE((SELECT SUM(g.current_amount) FROM saving_goals g WHERE g.account_id = a.id AND g.is_archived = 0), 0) AS allocated_goal_amount
+    COALESCE(goal_agg.allocated_sum, 0) AS allocated_goal_amount
   FROM accounts a
+  LEFT JOIN (
+    SELECT
+      account_id,
+      SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END) AS income_sum,
+      SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END) AS expense_sum,
+      SUM(CASE WHEN type = 'TRANSFER' THEN amount ELSE 0 END) AS transfer_out_sum
+    FROM transactions
+    GROUP BY account_id
+  ) tx_src ON tx_src.account_id = a.id
+  LEFT JOIN (
+    SELECT
+      to_account_id AS account_id,
+      SUM(amount) AS transfer_in_sum
+    FROM transactions
+    WHERE type = 'TRANSFER' AND to_account_id IS NOT NULL
+    GROUP BY to_account_id
+  ) tx_dst ON tx_dst.account_id = a.id
+  LEFT JOIN (
+    SELECT
+      account_id,
+      SUM(CASE WHEN type = 'LEND' THEN principal_amount ELSE 0 END) AS lend_sum,
+      SUM(CASE WHEN type = 'BORROW' THEN principal_amount ELSE 0 END) AS borrow_sum
+    FROM debts
+    WHERE is_archived = 0
+    GROUP BY account_id
+  ) debt_agg ON debt_agg.account_id = a.id
+  LEFT JOIN (
+    SELECT
+      dr.account_id,
+      SUM(CASE WHEN d.type = 'LEND' THEN dr.amount ELSE 0 END) AS lend_repay_sum,
+      SUM(CASE WHEN d.type = 'BORROW' THEN dr.amount ELSE 0 END) AS borrow_repay_sum
+    FROM debt_repayments dr
+    JOIN debts d ON d.id = dr.debt_id
+    WHERE d.is_archived = 0
+    GROUP BY dr.account_id
+  ) repay_agg ON repay_agg.account_id = a.id
+  LEFT JOIN (
+    SELECT account_id, SUM(current_amount) AS allocated_sum
+    FROM saving_goals
+    WHERE is_archived = 0
+    GROUP BY account_id
+  ) goal_agg ON goal_agg.account_id = a.id
 `;
 
 function mapAccountRow(row: AccountRow): AccountWithBalance {
@@ -99,8 +141,11 @@ export class AccountService {
     return rows.map(mapAccountRow);
   }
 
-  async getAccountById(id: string): Promise<AccountWithBalance | null> {
-    const rows = await this.driver.query<AccountRow>(
+  async getAccountById(
+    id: string,
+    db: ISqliteDriver = this.driver
+  ): Promise<AccountWithBalance | null> {
+    const rows = await db.query<AccountRow>(
       `${ACCOUNT_SELECT_SQL}
        WHERE a.id = ?`,
       [id]
@@ -118,18 +163,6 @@ export class AccountService {
          GROUP BY type`
       ),
     ]);
-    let totalAssets = 0;
-    let cashBalance = 0;
-    let digitalBalance = 0;
-
-    for (const acc of activeAccounts) {
-      totalAssets += acc.balance;
-      if (acc.type === 'CASH') {
-        cashBalance += acc.balance;
-      } else {
-        digitalBalance += acc.balance;
-      }
-    }
 
     let totalReceivable = 0;
     let totalPayable = 0;
@@ -222,6 +255,24 @@ export class AccountService {
   }
 
   async archiveAccount(id: string, archived: boolean): Promise<void> {
+    if (archived) {
+      const target = await this.driver.query<{ is_archived: number }>(
+        'SELECT is_archived FROM accounts WHERE id = ?',
+        [id]
+      );
+      if (target.length === 0) {
+        throw new Error('Không tìm thấy tài khoản');
+      }
+      if (Number(target[0].is_archived) === 0) {
+        const activeCountRows = await this.driver.query<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM accounts WHERE is_archived = 0 AND id != ?',
+          [id]
+        );
+        if (Number(activeCountRows[0]?.cnt ?? 0) === 0) {
+          throw new Error('Cần giữ lại ít nhất 1 ví đang hoạt động');
+        }
+      }
+    }
     const res = await this.driver.run('UPDATE accounts SET is_archived = ? WHERE id = ?', [
       archived ? 1 : 0,
       id,

@@ -4,6 +4,7 @@
  */
 class SoundManager {
   private ctx: AudioContext | null = null;
+  private bgmFilter: BiquadFilterNode | null = null;
   private sfxEnabled = true;
   private bgmEnabled = true;
   private isHidden = false;
@@ -26,8 +27,12 @@ class SoundManager {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.bgmFilter = this.ctx.createBiquadFilter();
+      this.bgmFilter.type = 'lowpass';
+      this.bgmFilter.frequency.value = 680;
+      this.bgmFilter.connect(this.ctx.destination);
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.isHidden) {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -35,7 +40,17 @@ class SoundManager {
 
   unlock(): void {
     const ctx = this.ensureContext();
-    if (ctx && this.bgmEnabled && !this.isHidden) {
+    if (!ctx || !this.bgmEnabled || this.isHidden) return;
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          if (this.bgmEnabled && !this.isHidden) {
+            this.startBgmLoop();
+          }
+        })
+        .catch(() => {});
+    } else {
       this.startBgmLoop();
     }
   }
@@ -54,8 +69,17 @@ class SoundManager {
     this.isHidden = hidden;
     if (hidden) {
       this.stopBgmLoop();
-    } else if (this.bgmEnabled && this.ctx) {
-      this.startBgmLoop();
+      if (this.ctx && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx) {
+      const resumePromise =
+        this.ctx.state === 'suspended' ? this.ctx.resume().catch(() => {}) : Promise.resolve();
+      void resumePromise.then(() => {
+        if (this.bgmEnabled && !this.isHidden) {
+          this.startBgmLoop();
+        }
+      });
     }
   }
 
@@ -86,6 +110,10 @@ class SoundManager {
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + durationSec + 0.02);
   }
@@ -125,13 +153,16 @@ class SoundManager {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
+    if (!this.bgmFilter) {
+      this.bgmFilter = ctx.createBiquadFilter();
+      this.bgmFilter.type = 'lowpass';
+      this.bgmFilter.frequency.value = 680;
+      this.bgmFilter.connect(ctx.destination);
+    }
+    const filter = this.bgmFilter;
+
     const chord = this.chords[this.chordIndex % this.chords.length];
     this.chordIndex += 1;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 680;
-    filter.connect(ctx.destination);
 
     const now = ctx.currentTime;
     for (let i = 0; i < chord.length; i++) {
@@ -146,6 +177,10 @@ class SoundManager {
 
       osc.connect(gain);
       gain.connect(filter);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now + i * 0.05);
       osc.stop(now + 2.45);
     }

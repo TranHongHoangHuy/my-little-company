@@ -151,11 +151,6 @@ export class DebtService {
     return rows.length > 0 ? mapDebtRow(rows[0], todayIso) : null;
   }
 
-  async getSummary(todayIso: string = getTodayIsoDate()): Promise<DebtSummary> {
-    const list = await this.listDebts(false, todayIso);
-    return summarizeDebts(list);
-  }
-
   async listRepayments(debtId: string): Promise<DebtRepaymentRecord[]> {
     const rows = await this.driver.query<RepaymentRow>(
       `SELECT
@@ -325,13 +320,13 @@ export class DebtService {
     const repaymentId = `drepay_${crypto.randomUUID()}`;
     const note = (input.note ?? '').trim();
 
-    await this.driver.transaction(async () => {
-      await this.driver.run(
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
         `INSERT INTO debt_repayments (id, debt_id, amount, account_id, repay_date, note, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [repaymentId, existing.id, input.amount, accountId, repayDate, note, now]
       );
-      await this.driver.run(
+      await tx.run(
         `UPDATE debts
          SET repaid_amount = ?, is_settled = ?, settled_at = ?, updated_at = ?
          WHERE id = ?`,

@@ -760,6 +760,17 @@ export const vi = {
   'receipt.scanningStatusProvider': 'Đang đọc hóa đơn bằng {{provider}}...',
   'receipt.aiSwitchedProviderBanner': '{{from}} gặp sự cố → đã đổi sang {{to}} ({{confidence}})',
   'receipt.quickProviderAria': 'Chọn nhà cung cấp và mô hình AI',
+  'csv.colDate': 'Ngày',
+  'csv.colType': 'Loại giao dịch',
+  'csv.colCategory': 'Danh mục',
+  'csv.colAccount': 'Tài khoản',
+  'csv.colToAccount': 'Tài khoản đích',
+  'csv.colAmount': 'Số tiền (VNĐ)',
+  'csv.colNote': 'Ghi chú',
+  'csv.typeIncome': 'Thu nhập',
+  'csv.typeExpense': 'Chi tiêu',
+  'csv.typeTransfer': 'Chuyển khoản',
+  'csv.internalTransfer': 'Chuyển khoản nội bộ',
 } as const;
 
 export type TranslationKey = keyof typeof vi;

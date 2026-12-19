@@ -16,24 +16,6 @@ export function formatNumberInputDots(amount: number): string {
   return safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
-export function formatVnd(
-  amount: number,
-  options?: { showPlus?: boolean; hidden?: boolean }
-): string {
-  if (options?.hidden) {
-    return '****** đ';
-  }
-  const intAmount = Math.trunc(amount);
-  const absFormatted = formatNumberInputDots(intAmount);
-  if (intAmount < 0) {
-    return `-${absFormatted} đ`;
-  }
-  if (intAmount > 0 && options?.showPlus) {
-    return `+${absFormatted} đ`;
-  }
-  return `${absFormatted} đ`;
-}
-
 export function isValidIsoDate(dateStr: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (!match) return false;
@@ -82,6 +64,19 @@ export function getNextMonthKey(monthKey: string): string {
     year += 1;
   }
   return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}`;
+}
+
+export function getMonthDateBounds(monthKey: string): {
+  startDate: string;
+  endDateExclusive: string;
+} {
+  if (!isValidMonthKey(monthKey)) {
+    throw new Error(`Invalid monthKey: ${monthKey}`);
+  }
+  return {
+    startDate: `${monthKey}-01`,
+    endDateExclusive: `${getNextMonthKey(monthKey)}-01`,
+  };
 }
 
 export function addDaysIso(dateStr: string, deltaDays: number): string {

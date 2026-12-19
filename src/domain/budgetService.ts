@@ -1,5 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
-import { isValidMonthKey } from './formatters';
+import { getMonthDateBounds, isValidMonthKey } from './formatters';
 import type { BudgetStatus, MonthlyBudgetItem } from './types';
 
 interface BudgetJoinRow {
@@ -63,6 +63,7 @@ export class BudgetService {
       throw new Error(`Tháng ngân sách không hợp lệ: ${monthKey}`);
     }
 
+    const { startDate, endDateExclusive } = getMonthDateBounds(monthKey);
     const rows = await this.driver.query<BudgetJoinRow>(
       `SELECT
         b.id, b.category_id, c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
@@ -72,13 +73,14 @@ export class BudgetService {
           FROM transactions t
           WHERE t.category_id = b.category_id
             AND t.type = 'EXPENSE'
-            AND substr(t.tx_date, 1, 7) = b.month_key
+            AND t.tx_date >= ?
+            AND t.tx_date < ?
         ), 0) AS spent_amount
        FROM budgets b
        JOIN categories c ON c.id = b.category_id
        WHERE b.month_key = ?
        ORDER BY c.sort_order ASC`,
-      [monthKey]
+      [startDate, endDateExclusive, monthKey]
     );
 
     return rows.map((row) => {

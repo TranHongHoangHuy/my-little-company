@@ -1,6 +1,6 @@
 import type { ISqliteDriver } from '../db/types';
 import { localizeCategoryName, t } from '../i18n';
-import { getPreviousMonthKey, isValidMonthKey } from './formatters';
+import { getMonthDateBounds, getPreviousMonthKey, isValidMonthKey } from './formatters';
 import type {
   CategoryBreakdownItem,
   CeoGrade,
@@ -28,6 +28,8 @@ export class ReportService {
     }
 
     const prevMonthKey = getPreviousMonthKey(monthKey);
+    const prevBounds = getMonthDateBounds(prevMonthKey);
+    const curBounds = getMonthDateBounds(monthKey);
 
     const [summaryRows, breakdownRows] = await Promise.all([
       this.driver.query<{
@@ -40,9 +42,9 @@ export class ReportService {
           COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
           COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
          FROM transactions
-         WHERE substr(tx_date, 1, 7) IN (?, ?)
+         WHERE tx_date >= ? AND tx_date < ?
          GROUP BY mk`,
-        [monthKey, prevMonthKey]
+        [prevBounds.startDate, curBounds.endDateExclusive]
       ),
       this.driver.query<BreakdownRow>(
         `SELECT
@@ -53,10 +55,10 @@ export class ReportService {
           SUM(t.amount) AS amount
          FROM transactions t
          JOIN categories c ON c.id = t.category_id
-         WHERE substr(t.tx_date, 1, 7) = ? AND t.type = 'EXPENSE'
+         WHERE t.tx_date >= ? AND t.tx_date < ? AND t.type = 'EXPENSE'
          GROUP BY c.id, c.name, c.icon, c.color
          ORDER BY amount DESC, c.sort_order ASC`,
-        [monthKey]
+        [curBounds.startDate, curBounds.endDateExclusive]
       ),
     ]);
 
@@ -111,6 +113,8 @@ export class ReportService {
     }
 
     const startKey = monthKeys[0];
+    const startBounds = getMonthDateBounds(startKey);
+    const endBounds = getMonthDateBounds(endMonthKey);
     const rows = await this.driver.query<{
       mk: string;
       total_income: number;
@@ -121,9 +125,9 @@ export class ReportService {
         COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
         COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
        FROM transactions
-       WHERE substr(tx_date, 1, 7) BETWEEN ? AND ?
+       WHERE tx_date >= ? AND tx_date < ?
        GROUP BY mk`,
-      [startKey, endMonthKey]
+      [startBounds.startDate, endBounds.endDateExclusive]
     );
 
     const rowMap = new Map(rows.map((r) => [r.mk, r]));
@@ -154,13 +158,14 @@ export class ReportService {
       savingGoals?: SavingGoalView[];
     }
   ): Promise<CeoReportCard> {
+    const monthBounds = getMonthDateBounds(monthKey);
     const [monthly, activityRows, budgetSummary, goalSummary] = await Promise.all([
       preloaded?.monthly ? Promise.resolve(preloaded.monthly) : this.getMonthlyReport(monthKey),
       this.driver.query<{ tx_count: number; active_days: number }>(
         `SELECT COUNT(*) AS tx_count, COUNT(DISTINCT tx_date) AS active_days
          FROM transactions
-         WHERE substr(tx_date, 1, 7) = ?`,
-        [monthKey]
+         WHERE tx_date >= ? AND tx_date < ?`,
+        [monthBounds.startDate, monthBounds.endDateExclusive]
       ),
       preloaded?.budgets
         ? Promise.resolve({
@@ -176,10 +181,11 @@ export class ReportService {
                LEFT JOIN transactions t
                  ON t.category_id = b.category_id
                 AND t.type = 'EXPENSE'
-                AND substr(t.tx_date, 1, 7) = b.month_key
+                AND t.tx_date >= ?
+                AND t.tx_date < ?
                WHERE b.month_key = ?
                GROUP BY b.id, b.limit_amount`,
-              [monthKey]
+              [monthBounds.startDate, monthBounds.endDateExclusive, monthKey]
             )
             .then((rows) => ({
               total: rows.length,

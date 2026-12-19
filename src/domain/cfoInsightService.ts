@@ -8,6 +8,7 @@ import {
 } from '../i18n';
 import type { AccountService } from './accountService';
 import {
+  getMonthDateBounds,
   getPreviousMonthKey,
   getTodayIsoDate,
   isValidIsoDate,
@@ -70,6 +71,8 @@ export class CfoInsightService {
     const prev1 = getPreviousMonthKey(monthKey);
     const prev2 = getPreviousMonthKey(prev1);
     const prev3 = getPreviousMonthKey(prev2);
+    const curBounds = getMonthDateBounds(monthKey);
+    const prev3Bounds = getMonthDateBounds(prev3);
 
     const [monthTotals, totalBudgetLimit, recurringTotals, activeAccounts, catHistoryRows] =
       await Promise.all([
@@ -82,9 +85,9 @@ export class CfoInsightService {
               .query<{ type: string; total: number }>(
                 `SELECT type, COALESCE(SUM(amount), 0) AS total
                  FROM transactions
-                 WHERE substr(tx_date, 1, 7) = ? AND type IN ('INCOME', 'EXPENSE')
+                 WHERE tx_date >= ? AND tx_date < ? AND type IN ('INCOME', 'EXPENSE')
                  GROUP BY type`,
-                [monthKey]
+                [curBounds.startDate, curBounds.endDateExclusive]
               )
               .then((rows) => {
                 let inc = 0;
@@ -120,9 +123,9 @@ export class CfoInsightService {
               .query<{ type: string; total: number }>(
                 `SELECT type, COALESCE(SUM(amount), 0) AS total
                  FROM recurring_templates
-                 WHERE is_active = 1 AND substr(next_due_date, 1, 7) = ? AND next_due_date >= ?
+                 WHERE is_active = 1 AND next_due_date >= ? AND next_due_date < ? AND next_due_date >= ?
                  GROUP BY type`,
-                [monthKey, todayIso]
+                [curBounds.startDate, curBounds.endDateExclusive, todayIso]
               )
               .then((rows) => {
                 let expense = 0;
@@ -140,9 +143,9 @@ export class CfoInsightService {
           `SELECT t.category_id, c.name AS category_name, substr(t.tx_date, 1, 7) AS month_key, COALESCE(SUM(t.amount), 0) AS total
            FROM transactions t
            JOIN categories c ON c.id = t.category_id
-           WHERE t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) IN (?, ?, ?, ?)
+           WHERE t.type = 'EXPENSE' AND t.tx_date >= ? AND t.tx_date < ?
            GROUP BY t.category_id, substr(t.tx_date, 1, 7)`,
-          [monthKey, prev1, prev2, prev3]
+          [prev3Bounds.startDate, curBounds.endDateExclusive]
         ),
       ]);
 

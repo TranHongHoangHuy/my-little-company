@@ -1,7 +1,7 @@
 import type { ISqliteDriver } from '../db/types';
 import { t, type TranslationKey } from '../i18n';
 import type { CompanyProgressionService } from './companyProgressionService';
-import { getIsoWeekInfo, getTodayIsoDate, isValidIsoDate } from './formatters';
+import { getIsoWeekInfo, getMonthDateBounds, getTodayIsoDate, isValidIsoDate } from './formatters';
 import type {
   CompanyState,
   MonthlyBudgetItem,
@@ -103,6 +103,7 @@ export class QuestService {
 
     const weekInfo = getIsoWeekInfo(todayIso);
     const monthKey = todayIso.slice(0, 7);
+    const monthBounds = getMonthDateBounds(monthKey);
     const minDate = todayIso < weekInfo.startDate ? todayIso : weekInfo.startDate;
     const maxDate = todayIso > weekInfo.endDate ? todayIso : weekInfo.endDate;
     const hasPreloadedBudgets =
@@ -140,11 +141,11 @@ export class QuestService {
               `SELECT b.limit_amount,
                 COALESCE((
                   SELECT SUM(t.amount) FROM transactions t
-                  WHERE t.category_id = b.category_id AND t.type = 'EXPENSE' AND substr(t.tx_date, 1, 7) = b.month_key
+                  WHERE t.category_id = b.category_id AND t.type = 'EXPENSE' AND t.tx_date >= ? AND t.tx_date < ?
                 ), 0) AS spent_amount
                FROM budgets b
                WHERE b.month_key = ?`,
-              [monthKey]
+              [monthBounds.startDate, monthBounds.endDateExclusive, monthKey]
             )
             .then((rows) =>
               rows.length > 0 &&
@@ -213,15 +214,23 @@ export class QuestService {
       throw new Error('Nhiệm vụ chưa hoàn thành để nhận thưởng');
     }
 
-    return this.driver.transaction(async () => {
-      await this.driver.run(
+    return this.driver.transaction(async (tx) => {
+      const existingRows = await tx.query<{ claimed: number }>(
+        'SELECT claimed FROM quests_progress WHERE quest_key = ? AND period_key = ?',
+        [targetQuest.key, targetQuest.periodKey]
+      );
+      if (existingRows.length > 0 && Number(existingRows[0].claimed) === 1) {
+        throw new Error('Nhiệm vụ này đã được nhận thưởng rồi');
+      }
+      await tx.run(
         `INSERT OR REPLACE INTO quests_progress (quest_key, period_key, progress, target, claimed)
          VALUES (?, ?, ?, ?, 1)`,
         [targetQuest.key, targetQuest.periodKey, targetQuest.progress, targetQuest.target]
       );
       return this.progression.grantBonusReward(
         targetQuest.rewardXp,
-        targetQuest.rewardCoins
+        targetQuest.rewardCoins,
+        tx
       );
     });
   }

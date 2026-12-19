@@ -4,16 +4,62 @@ import { soundManager } from '../../audio/soundManager';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 
+const PIN_LOCKOUT_STORAGE_KEY = 'mlc_pin_lockout_v1';
+
+function readPersistedLockout(): { attempts: number; lockedUntil: number | null } {
+  try {
+    if (typeof localStorage === 'undefined') return { attempts: 0, lockedUntil: null };
+    const raw = localStorage.getItem(PIN_LOCKOUT_STORAGE_KEY);
+    if (!raw) return { attempts: 0, lockedUntil: null };
+    const parsed = JSON.parse(raw) as { attempts?: unknown; lockedUntil?: unknown };
+    const lockedUntil =
+      typeof parsed.lockedUntil === 'number' && parsed.lockedUntil > Date.now()
+        ? parsed.lockedUntil
+        : null;
+    const attempts =
+      typeof parsed.attempts === 'number' && parsed.attempts > 0
+        ? Math.min(5, Math.trunc(parsed.attempts))
+        : 0;
+    if (!lockedUntil && attempts >= 5) {
+      localStorage.removeItem(PIN_LOCKOUT_STORAGE_KEY);
+      return { attempts: 0, lockedUntil: null };
+    }
+    return { attempts, lockedUntil };
+  } catch {
+    return { attempts: 0, lockedUntil: null };
+  }
+}
+
+function writePersistedLockout(attempts: number, lockedUntil: number | null): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (attempts <= 0 && !lockedUntil) {
+      localStorage.removeItem(PIN_LOCKOUT_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(PIN_LOCKOUT_STORAGE_KEY, JSON.stringify({ attempts, lockedUntil }));
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
 export function PinLockScreen() {
   const pinLength = useAppStore((s) => s.pinLength);
   const verifyAndUnlockPin = useAppStore((s) => s.verifyAndUnlockPin);
   const { t } = useI18n();
 
+  const [initialLockout] = useState(() => readPersistedLockout());
   const [entered, setEntered] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [attempts, setAttempts] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
-  const [remainingSec, setRemainingSec] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(() =>
+    initialLockout.lockedUntil ? t('pin.tooManyAttempts') : null
+  );
+  const [attempts, setAttempts] = useState(initialLockout.attempts);
+  const [lockedUntil, setLockedUntil] = useState<number | null>(initialLockout.lockedUntil);
+  const [remainingSec, setRemainingSec] = useState(() =>
+    initialLockout.lockedUntil
+      ? Math.max(0, Math.ceil((initialLockout.lockedUntil - Date.now()) / 1000))
+      : 0
+  );
 
   useEffect(() => {
     if (!lockedUntil) {
@@ -27,6 +73,7 @@ export function PinLockScreen() {
         setRemainingSec(0);
         setAttempts(0);
         setErrorMsg(null);
+        writePersistedLockout(0, null);
       } else {
         setRemainingSec(diff);
       }
@@ -51,12 +98,16 @@ export function PinLockScreen() {
         setAttempts(nextAttempts);
         setEntered('');
         if (nextAttempts >= 5) {
-          setLockedUntil(Date.now() + 15_000);
+          const until = Date.now() + 15_000;
+          setLockedUntil(until);
+          writePersistedLockout(nextAttempts, until);
           setErrorMsg(t('pin.tooManyAttempts'));
         } else {
+          writePersistedLockout(nextAttempts, null);
           setErrorMsg(t('pin.attemptsLeft', { left: 5 - nextAttempts }));
         }
       } else {
+        writePersistedLockout(0, null);
         soundManager.playCoinIn();
       }
     }

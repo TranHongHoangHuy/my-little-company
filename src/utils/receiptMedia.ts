@@ -288,23 +288,50 @@ export function getProviderModel(
     : config.model || DEFAULT_GEMINI_MODEL_ID;
 }
 
-export function markModelCooldown(
+function getCooldownMapKey(provider: AiProviderId): 'modelCooldowns' | 'deepseekModelCooldowns' {
+  return provider === 'deepseek' ? 'deepseekModelCooldowns' : 'modelCooldowns';
+}
+
+export function markProviderModelCooldown(
+  provider: AiProviderId,
   modelId: string,
   durationMs = 15 * 60 * 1000
 ): GeminiAiConfig {
   const cleanId = normalizeModelId(modelId);
   if (!cleanId) return loadGeminiAiConfig();
   const current = loadGeminiAiConfig();
+  const mapKey = getCooldownMapKey(provider);
   return saveGeminiAiConfig({
-    modelCooldowns: {
-      ...current.modelCooldowns,
+    [mapKey]: {
+      ...current[mapKey],
       [cleanId]: Date.now() + Math.max(1000, durationMs),
     },
   });
 }
 
+export function clearProviderModelCooldowns(provider: AiProviderId): GeminiAiConfig {
+  return saveGeminiAiConfig({ [getCooldownMapKey(provider)]: {} });
+}
+
+export function isProviderModelOnCooldown(
+  provider: AiProviderId,
+  config: GeminiAiConfig,
+  modelId: string,
+  nowMs = Date.now()
+): boolean {
+  const exp = config[getCooldownMapKey(provider)][modelId];
+  return typeof exp === 'number' && exp > nowMs;
+}
+
+export function markModelCooldown(
+  modelId: string,
+  durationMs = 15 * 60 * 1000
+): GeminiAiConfig {
+  return markProviderModelCooldown('gemini', modelId, durationMs);
+}
+
 export function clearModelCooldowns(): GeminiAiConfig {
-  return saveGeminiAiConfig({ modelCooldowns: {} });
+  return clearProviderModelCooldowns('gemini');
 }
 
 export function isModelOnCooldown(
@@ -312,27 +339,18 @@ export function isModelOnCooldown(
   modelId: string,
   nowMs = Date.now()
 ): boolean {
-  const exp = config.modelCooldowns[modelId];
-  return typeof exp === 'number' && exp > nowMs;
+  return isProviderModelOnCooldown('gemini', config, modelId, nowMs);
 }
 
 export function markDeepSeekModelCooldown(
   modelId: string,
   durationMs = 15 * 60 * 1000
 ): GeminiAiConfig {
-  const cleanId = normalizeModelId(modelId);
-  if (!cleanId) return loadGeminiAiConfig();
-  const current = loadGeminiAiConfig();
-  return saveGeminiAiConfig({
-    deepseekModelCooldowns: {
-      ...current.deepseekModelCooldowns,
-      [cleanId]: Date.now() + Math.max(1000, durationMs),
-    },
-  });
+  return markProviderModelCooldown('deepseek', modelId, durationMs);
 }
 
 export function clearDeepSeekModelCooldowns(): GeminiAiConfig {
-  return saveGeminiAiConfig({ deepseekModelCooldowns: {} });
+  return clearProviderModelCooldowns('deepseek');
 }
 
 export function isDeepSeekModelOnCooldown(
@@ -340,8 +358,7 @@ export function isDeepSeekModelOnCooldown(
   modelId: string,
   nowMs = Date.now()
 ): boolean {
-  const exp = config.deepseekModelCooldowns[modelId];
-  return typeof exp === 'number' && exp > nowMs;
+  return isProviderModelOnCooldown('deepseek', config, modelId, nowMs);
 }
 
 export async function checkCameraPermission(): Promise<string> {

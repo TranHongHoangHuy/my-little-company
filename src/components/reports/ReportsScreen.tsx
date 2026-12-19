@@ -7,6 +7,7 @@ import {
 import type { Category } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { useModalBackHandler } from '../../utils/backNavigation';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { DebtsSection } from '../debts/DebtsSection';
 import { SavingGoalsSection } from '../goals/SavingGoalsSection';
@@ -44,6 +45,7 @@ export function ReportsScreen() {
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [limitText, setLimitText] = useState('');
   const [ceoModalOpen, setCeoModalOpen] = useState(false);
+  useModalBackHandler(editingCat !== null, () => setEditingCat(null));
 
   const [year, month] = selectedMonthKey.split('-');
   const expenseCategories = categories.filter((c) => c.type === 'EXPENSE');

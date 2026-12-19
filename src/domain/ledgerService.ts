@@ -1,6 +1,12 @@
 import type { ISqliteDriver, SqlParam } from '../db/types';
 import type { CompanyProgressionService } from './companyProgressionService';
-import { getTodayIsoDate, isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
+import {
+  getMonthDateBounds,
+  getTodayIsoDate,
+  isValidIsoDate,
+  isValidMonthKey,
+  removeVietnameseTones,
+} from './formatters';
 import type { SimulationBus } from './simulationBus';
 import { mapTransactionToOfficeJob } from './simulationMapper';
 import type { StaffStatsService } from './staffStatsService';
@@ -138,7 +144,10 @@ export class LedgerService {
     }));
   }
 
-  private async validateAndNormalize(input: TransactionInput): Promise<{
+  private async validateAndNormalize(
+    input: TransactionInput,
+    db: ISqliteDriver = this.driver
+  ): Promise<{
     type: TransactionType;
     amount: number;
     categoryId: string | null;
@@ -162,7 +171,7 @@ export class LedgerService {
       throw new Error('Ngày giao dịch không hợp lệ');
     }
 
-    const srcAccRows = await this.driver.query<{ id: string; name: string }>(
+    const srcAccRows = await db.query<{ id: string; name: string }>(
       'SELECT id, name FROM accounts WHERE id = ?',
       [input.accountId]
     );
@@ -183,7 +192,7 @@ export class LedgerService {
       if (input.toAccountId === input.accountId) {
         throw new Error('Tài khoản nguồn và tài khoản đích không được trùng nhau');
       }
-      const dstRows = await this.driver.query<{ id: string; name: string }>(
+      const dstRows = await db.query<{ id: string; name: string }>(
         'SELECT id, name FROM accounts WHERE id = ?',
         [input.toAccountId]
       );
@@ -197,7 +206,7 @@ export class LedgerService {
       if (!input.categoryId) {
         throw new Error('Giao dịch thu/chi phải có danh mục');
       }
-      const catRows = await this.driver.query<{ id: string; name: string; type: CategoryType }>(
+      const catRows = await db.query<{ id: string; name: string; type: CategoryType }>(
         'SELECT id, name, type FROM categories WHERE id = ?',
         [input.categoryId]
       );
@@ -236,21 +245,28 @@ export class LedgerService {
     };
   }
 
-  async getTransactionById(id: string): Promise<TransactionRecord | null> {
-    const rows = await this.driver.query<TransactionJoinRow>(
+  async getTransactionById(
+    id: string,
+    db: ISqliteDriver = this.driver
+  ): Promise<TransactionRecord | null> {
+    const rows = await db.query<TransactionJoinRow>(
       `${TX_SELECT_SQL} WHERE t.id = ?`,
       [id]
     );
     return rows.length > 0 ? mapTxRow(rows[0]) : null;
   }
 
-  async createTransaction(input: TransactionInput): Promise<TransactionRecord> {
-    const clean = await this.validateAndNormalize(input);
-    const id = `tx_${crypto.randomUUID()}`;
-    const now = new Date().toISOString();
+  async createTransaction(
+    input: TransactionInput,
+    options?: { tx?: ISqliteDriver; deferSideEffects?: boolean }
+  ): Promise<TransactionRecord> {
+    const parentTx = options?.tx;
+    const executeInsert = async (tx: ISqliteDriver): Promise<TransactionRecord> => {
+      const clean = await this.validateAndNormalize(input, tx);
+      const id = `tx_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
 
-    await this.driver.transaction(async () => {
-      await this.driver.run(
+      await tx.run(
         `INSERT INTO transactions
          (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -271,34 +287,55 @@ export class LedgerService {
         ]
       );
 
-      await this.driver.run(
+      await tx.run(
         'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
         ['last_account_id', clean.accountId]
       );
       if (clean.type === 'EXPENSE' && clean.categoryId) {
-        await this.driver.run(
+        await tx.run(
           'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
           ['last_expense_category_id', clean.categoryId]
         );
       } else if (clean.type === 'INCOME' && clean.categoryId) {
-        await this.driver.run(
+        await tx.run(
           'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
           ['last_income_category_id', clean.categoryId]
         );
       }
-    });
 
-    await this.progression.rewardTransactionRecorded(getTodayIsoDate());
+      if (parentTx) {
+        await this.progression.rewardTransactionRecorded(getTodayIsoDate(), tx);
+      }
 
-    const created = await this.getTransactionById(id);
-    if (!created) throw new Error('Không thể đọc lại giao dịch vừa tạo');
+      const created = await this.getTransactionById(id, tx);
+      if (!created) throw new Error('Không thể đọc lại giao dịch vừa tạo');
+      return created;
+    };
 
-    const job = mapTransactionToOfficeJob(created);
+    const created = parentTx
+      ? await executeInsert(parentTx)
+      : await this.driver.transaction(executeInsert);
+
+    if (!parentTx) {
+      await this.progression.rewardTransactionRecorded(getTodayIsoDate());
+    }
+
+    if (!options?.deferSideEffects) {
+      const job = mapTransactionToOfficeJob(created);
+      if (this.staffStats) {
+        await this.staffStats.recordForOfficeJob(job);
+      }
+      this.bus?.emit(job);
+    }
+    return created;
+  }
+
+  async finalizeTransactionSideEffects(txRecord: TransactionRecord): Promise<void> {
+    const job = mapTransactionToOfficeJob(txRecord);
     if (this.staffStats) {
       await this.staffStats.recordForOfficeJob(job);
     }
     this.bus?.emit(job);
-    return created;
   }
 
   async updateTransaction(id: string, input: TransactionInput): Promise<TransactionRecord> {
@@ -357,8 +394,9 @@ export class LedgerService {
       if (!isValidMonthKey(filter.monthKey)) {
         throw new Error(`Tháng lọc không hợp lệ: ${filter.monthKey}`);
       }
-      clauses.push('substr(t.tx_date, 1, 7) = ?');
-      params.push(filter.monthKey);
+      const { startDate, endDateExclusive } = getMonthDateBounds(filter.monthKey);
+      clauses.push('t.tx_date >= ? AND t.tx_date < ?');
+      params.push(startDate, endDateExclusive);
     }
 
     if (filter.accountId) {

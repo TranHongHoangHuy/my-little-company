@@ -29,7 +29,20 @@ export function HistoryScreen() {
   const [viewMode, setViewMode] = useState<'LIST' | 'CALENDAR'>('LIST');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string>(today);
   const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionRecord | null>(null);
+  const [searchInput, setSearchInput] = useState(historySearchQuery);
   const [year, month] = selectedMonthKey.split('-');
+
+  useEffect(() => {
+    setSearchInput(historySearchQuery);
+  }, [historySearchQuery]);
+
+  useEffect(() => {
+    if (searchInput === historySearchQuery) return;
+    const timer = window.setTimeout(() => {
+      void setHistoryFilter({ searchQuery: searchInput });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, historySearchQuery, setHistoryFilter]);
 
   useEffect(() => {
     if (selectedCalendarDate.slice(0, 7) !== selectedMonthKey) {
@@ -83,8 +96,8 @@ export function HistoryScreen() {
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
-            value={historySearchQuery}
-            onChange={(e) => void setHistoryFilter({ searchQuery: e.target.value })}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t('history.searchPlaceholder')}
             className="w-full rounded-2xl bg-white py-2.5 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
           />

@@ -20,6 +20,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 1_000_000,
     vaultStackUnit: 500_000,
     treasuryLedThresholds: [1_000_000, 5_000_000, 15_000_000, 50_000_000],
+    minGoalAmount: 10_000,
   },
   USD: {
     code: 'USD',
@@ -40,6 +41,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 100,
     vaultStackUnit: 50,
     treasuryLedThresholds: [100, 500, 2_000, 10_000],
+    minGoalAmount: 1,
   },
   EUR: {
     code: 'EUR',
@@ -60,6 +62,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 100,
     vaultStackUnit: 50,
     treasuryLedThresholds: [100, 500, 2_000, 10_000],
+    minGoalAmount: 1,
   },
   JPY: {
     code: 'JPY',
@@ -80,6 +83,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 15_000,
     vaultStackUnit: 5_000,
     treasuryLedThresholds: [15_000, 80_000, 250_000, 1_000_000],
+    minGoalAmount: 100,
   },
   KRW: {
     code: 'KRW',
@@ -100,6 +104,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 100_000,
     vaultStackUnit: 50_000,
     treasuryLedThresholds: [100_000, 500_000, 2_000_000, 10_000_000],
+    minGoalAmount: 1_000,
   },
   CNY: {
     code: 'CNY',
@@ -120,6 +125,7 @@ export const CURRENCY_SPECS: Readonly<Record<CurrencyCode, CurrencySpec>> = {
     tierLargeThreshold: 1_000,
     vaultStackUnit: 500,
     treasuryLedThresholds: [1_000, 5_000, 15_000, 50_000],
+    minGoalAmount: 10,
   },
 };
 

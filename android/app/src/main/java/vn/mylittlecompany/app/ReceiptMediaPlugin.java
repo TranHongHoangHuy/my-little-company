@@ -4,7 +4,9 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
@@ -64,17 +66,60 @@ import javax.net.ssl.HttpsURLConnection;
 )
 public class ReceiptMediaPlugin extends Plugin {
     private static final String RECEIPTS_DIR = "receipts";
+    private static final String PREFS_NAME = "mlc_receipt_camera_state";
+    private static final String PREF_TEMP_PATH = "pending_temp_path";
+    private static final String PREF_QUALITY = "pending_quality";
+    private static final long STALE_TMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+    private static final int MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final String GEMINI_URL_PREFIX = "https://generativelanguage.googleapis.com/";
     private static final String DEEPSEEK_URL_PREFIX = "https://api.deepseek.com/";
     private static final int AI_MAX_DIM = 960;
     private static final int AI_JPEG_QUALITY = 68;
 
-    private final ExecutorService ioExecutor = Executors.newCachedThreadPool();
+    private final ExecutorService ioExecutor = Executors.newFixedThreadPool(4);
     private final ConcurrentHashMap<String, HttpURLConnection> activeRequests = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> cancelledRequests = new ConcurrentHashMap<>();
 
     private String pendingCameraTempPath;
     private String pendingCameraQuality = "compact";
+
+    @Override
+    public void load() {
+        super.load();
+        ioExecutor.execute(this::cleanupStaleTempFiles);
+    }
+
+    private SharedPreferences getCameraPrefs() {
+        return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private void savePendingCameraState(String tempPath, String quality) {
+        getCameraPrefs()
+            .edit()
+            .putString(PREF_TEMP_PATH, tempPath)
+            .putString(PREF_QUALITY, quality != null ? quality : "compact")
+            .apply();
+    }
+
+    private void clearPendingCameraState() {
+        getCameraPrefs().edit().remove(PREF_TEMP_PATH).remove(PREF_QUALITY).apply();
+    }
+
+    private void cleanupStaleTempFiles() {
+        File cacheDir = getContext().getCacheDir();
+        if (cacheDir == null || !cacheDir.exists()) return;
+        File[] files = cacheDir.listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - STALE_TMP_MAX_AGE_MS;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if ((name.startsWith("receipt_tmp_") || name.startsWith("receipt_gal_tmp_"))
+                && f.lastModified() < cutoff) {
+                deleteQuietly(f);
+            }
+        }
+    }
 
     @Override
     protected void handleOnDestroy() {
@@ -325,6 +370,7 @@ public class ReceiptMediaPlugin extends Plugin {
             "receipt_tmp_" + UUID.randomUUID().toString() + ".jpg"
         );
         pendingCameraTempPath = tempFile.getAbsolutePath();
+        savePendingCameraState(pendingCameraTempPath, pendingCameraQuality);
         try {
             Uri photoUri = FileProvider.getUriForFile(
                 getContext(),
@@ -338,6 +384,7 @@ public class ReceiptMediaPlugin extends Plugin {
         } catch (Exception e) {
             deleteQuietly(tempFile);
             pendingCameraTempPath = null;
+            clearPendingCameraState();
             call.reject("Failed to launch camera", e);
         }
     }
@@ -346,7 +393,14 @@ public class ReceiptMediaPlugin extends Plugin {
     private void handleCameraResult(PluginCall call, ActivityResult result) {
         String tempPath = pendingCameraTempPath;
         String qualityMode = pendingCameraQuality;
+        if (tempPath == null) {
+            SharedPreferences prefs = getCameraPrefs();
+            tempPath = prefs.getString(PREF_TEMP_PATH, null);
+            qualityMode = prefs.getString(PREF_QUALITY, "compact");
+        }
         pendingCameraTempPath = null;
+        clearPendingCameraState();
+        final String resolvedQualityMode = qualityMode;
         File tempFile = tempPath != null ? new File(tempPath) : null;
 
         if (result.getResultCode() != Activity.RESULT_OK
@@ -363,7 +417,7 @@ public class ReceiptMediaPlugin extends Plugin {
         ioExecutor.execute(() -> {
             long startMs = System.currentTimeMillis();
             try {
-                boolean isBalanced = "balanced".equals(qualityMode);
+                boolean isBalanced = "balanced".equals(resolvedQualityMode);
                 int maxDim = isBalanced ? 1600 : 1280;
                 int webpQuality = isBalanced ? 82 : 72;
 
@@ -817,9 +871,14 @@ public class ReceiptMediaPlugin extends Plugin {
     private static String readUtf8Stream(InputStream is) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
+        int total = 0;
         int n;
         while ((n = is.read(buf)) != -1) {
+            if (total + n > MAX_HTTP_RESPONSE_BYTES) {
+                throw new IOException("Response payload exceeds 2 MB limit");
+            }
             out.write(buf, 0, n);
+            total += n;
         }
         return out.toString(StandardCharsets.UTF_8.name());
     }

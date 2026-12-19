@@ -24,6 +24,7 @@ export interface CurrencySpec {
   tierLargeThreshold: number;
   vaultStackUnit: number;
   treasuryLedThresholds: readonly [number, number, number, number];
+  minGoalAmount: number;
 }
 
 export type TranslationParams = Record<string, string | number>;

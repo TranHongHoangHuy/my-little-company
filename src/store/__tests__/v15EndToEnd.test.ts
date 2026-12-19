@@ -29,6 +29,8 @@ describe('v1.5 End-to-End Integration Flow', () => {
     expect(store.getState().isReady).toBe(true);
 
     // 1. Income (spawns CLIENT visitor) & Expense -> CFO safeToSpendToday calculated
+    const emittedJobs: Array<{ visitorKind?: string }> = [];
+    const unsub = store.getState().subscribeSimulationJobs((j) => emittedJobs.push(j));
     await store.getState().saveTransaction({
       type: 'INCOME',
       amount: 25_000_000,
@@ -45,9 +47,10 @@ describe('v1.5 End-to-End Integration Flow', () => {
       txDate: today,
       note: 'Liên hoan team',
     });
+    unsub();
 
     let state = store.getState();
-    expect(state.floatingJobs.some((j) => j.visitorKind === 'CLIENT')).toBe(true);
+    expect(emittedJobs.some((j) => j.visitorKind === 'CLIENT')).toBe(true);
     expect(state.cfoInsight).not.toBeNull();
     expect(state.cfoInsight!.safeToSpendToday).toBeGreaterThan(0);
 

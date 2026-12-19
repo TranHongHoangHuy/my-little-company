@@ -208,15 +208,15 @@ export class AchievementService {
       throw new Error('Bạn đã nhận thưởng thành tựu này rồi');
     }
 
-    return this.driver.transaction(async () => {
-      const res = await this.driver.run(
+    return this.driver.transaction(async (tx) => {
+      const res = await tx.run(
         'UPDATE achievements_unlocked SET claimed = 1 WHERE achievement_id = ? AND claimed = 0',
         [achievementId]
       );
       if (res.changes === 0) {
         throw new Error('Thành tựu đã được nhận thưởng trước đó');
       }
-      return this.progression.grantBonusReward(target.rewardXp, target.rewardCoins);
+      return this.progression.grantBonusReward(target.rewardXp, target.rewardCoins, tx);
     });
   }
 }

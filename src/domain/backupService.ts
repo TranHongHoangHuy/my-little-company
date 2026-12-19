@@ -1,4 +1,5 @@
 import type { ISqliteDriver } from '../db/types';
+import { t } from '../i18n';
 import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 
 export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
@@ -145,12 +146,12 @@ interface BackupPayload {
 const PIN_SETTING_KEYS = new Set(['pin_hash', 'pin_salt', 'pin_length']);
 
 function isExcludedSettingKey(key: string): boolean {
-  return PIN_SETTING_KEYS.has(key) || key.startsWith('gemini_');
+  return PIN_SETTING_KEYS.has(key) || key.startsWith('gemini_') || key.startsWith('deepseek_');
 }
 
 function escapeCsvCell(raw: string | number | null | undefined, neutralizeFormula = false): string {
   let str = raw === null || raw === undefined ? '' : String(raw);
-  if (neutralizeFormula && /^[=+\-@]/.test(str)) {
+  if (neutralizeFormula && /^[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {
@@ -414,26 +415,26 @@ export class BackupService {
   ): Promise<{ accountCount: number; transactionCount: number }> {
     const data = this.parseAndValidateBackup(jsonText);
 
-    await this.driver.transaction(async () => {
-      await this.driver.run('DELETE FROM transactions');
-      await this.driver.run('DELETE FROM budgets');
-      await this.driver.run('DELETE FROM debt_repayments');
-      await this.driver.run('DELETE FROM debts');
-      await this.driver.run('DELETE FROM saving_goals');
-      await this.driver.run('DELETE FROM recurring_templates');
-      await this.driver.run('DELETE FROM achievements_unlocked');
-      await this.driver.run('DELETE FROM staff_stats');
-      await this.driver.run('DELETE FROM accounts');
-      await this.driver.run('DELETE FROM categories');
-      await this.driver.run('DELETE FROM unlocked_items');
-      await this.driver.run('DELETE FROM quests_progress');
+    await this.driver.transaction(async (tx) => {
+      await tx.run('DELETE FROM transactions');
+      await tx.run('DELETE FROM budgets');
+      await tx.run('DELETE FROM debt_repayments');
+      await tx.run('DELETE FROM debts');
+      await tx.run('DELETE FROM saving_goals');
+      await tx.run('DELETE FROM recurring_templates');
+      await tx.run('DELETE FROM achievements_unlocked');
+      await tx.run('DELETE FROM staff_stats');
+      await tx.run('DELETE FROM accounts');
+      await tx.run('DELETE FROM categories');
+      await tx.run('DELETE FROM unlocked_items');
+      await tx.run('DELETE FROM quests_progress');
       // Preserve local security PIN settings across restore
-      await this.driver.run(
+      await tx.run(
         "DELETE FROM app_settings WHERE key NOT IN ('pin_hash', 'pin_salt', 'pin_length')"
       );
 
       for (const acc of data.accounts) {
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO accounts (id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
@@ -453,7 +454,7 @@ export class BackupService {
       const catNames = new Map<string, string>();
       for (const cat of data.categories) {
         catNames.set(cat.id, cat.name);
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO categories (id, name, type, icon, color, is_default, sort_order, is_archived)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
@@ -470,53 +471,53 @@ export class BackupService {
       }
 
       const accNames = new Map(data.accounts.map((a) => [a.id, a.name]));
-      for (const tx of data.transactions) {
+      for (const txRow of data.transactions) {
         const computedSearch =
-          tx.search_text && tx.search_text.length > 0
-            ? tx.search_text
+          txRow.search_text && txRow.search_text.length > 0
+            ? txRow.search_text
             : removeVietnameseTones(
                 [
-                  tx.category_id ? catNames.get(tx.category_id) ?? '' : 'chuyen khoan noi bo',
-                  accNames.get(tx.account_id) ?? '',
-                  tx.to_account_id ? accNames.get(tx.to_account_id) ?? '' : '',
-                  tx.note ?? '',
-                  String(tx.amount),
+                  txRow.category_id ? catNames.get(txRow.category_id) ?? '' : 'chuyen khoan noi bo',
+                  accNames.get(txRow.account_id) ?? '',
+                  txRow.to_account_id ? accNames.get(txRow.to_account_id) ?? '' : '',
+                  txRow.note ?? '',
+                  String(txRow.amount),
                 ].join(' ')
               );
 
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO transactions
            (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            tx.id,
-            tx.type,
-            tx.amount,
-            tx.category_id,
-            tx.account_id,
-            tx.to_account_id,
-            tx.tx_date,
-            tx.note ?? '',
+            txRow.id,
+            txRow.type,
+            txRow.amount,
+            txRow.category_id,
+            txRow.account_id,
+            txRow.to_account_id,
+            txRow.tx_date,
+            txRow.note ?? '',
             computedSearch,
-            tx.receipt_uri ?? null,
-            tx.receipt_source === 'CAMERA' || tx.receipt_source === 'GALLERY'
-              ? tx.receipt_source
+            txRow.receipt_uri ?? null,
+            txRow.receipt_source === 'CAMERA' || txRow.receipt_source === 'GALLERY'
+              ? txRow.receipt_source
               : null,
-            tx.created_at ?? new Date().toISOString(),
-            tx.updated_at ?? new Date().toISOString(),
+            txRow.created_at ?? new Date().toISOString(),
+            txRow.updated_at ?? new Date().toISOString(),
           ]
         );
       }
 
       for (const b of data.budgets) {
-        await this.driver.run(
+        await tx.run(
           'INSERT INTO budgets (id, category_id, month_key, limit_amount) VALUES (?, ?, ?, ?)',
           [b.id, b.category_id, b.month_key, b.limit_amount]
         );
       }
 
       const cs = data.companyState;
-      await this.driver.run(
+      await tx.run(
         `UPDATE company_state
          SET level = ?, xp = ?, coins = ?, streak_days = ?, last_reward_date = ?, daily_tx_reward_count = ?, last_report_reward_month = ?, last_huddle_date = ?
          WHERE id = 1`,
@@ -533,21 +534,21 @@ export class BackupService {
       );
 
       for (const item of data.unlockedItems ?? []) {
-        await this.driver.run(
+        await tx.run(
           'INSERT INTO unlocked_items (item_id, unlocked_at, equipped) VALUES (?, ?, ?)',
           [item.item_id, item.unlocked_at, item.equipped ? 1 : 0]
         );
       }
 
       for (const q of data.questsProgress ?? []) {
-        await this.driver.run(
+        await tx.run(
           'INSERT INTO quests_progress (quest_key, period_key, progress, target, claimed) VALUES (?, ?, ?, ?, ?)',
           [q.quest_key, q.period_key, q.progress, q.target, q.claimed ? 1 : 0]
         );
       }
 
       for (const g of data.savingGoals ?? []) {
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO saving_goals
            (id, name, target_amount, current_amount, icon, color, account_id, completed_at, reward_claimed, is_archived, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -569,7 +570,7 @@ export class BackupService {
       }
 
       for (const r of data.recurringTemplates ?? []) {
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO recurring_templates
            (id, title, type, amount, category_id, account_id, frequency, day_of_month, day_of_week, auto_apply, is_active, next_due_date, last_applied_date, note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -594,21 +595,21 @@ export class BackupService {
       }
 
       for (const a of data.achievementsUnlocked ?? []) {
-        await this.driver.run(
+        await tx.run(
           'INSERT INTO achievements_unlocked (achievement_id, unlocked_at, claimed) VALUES (?, ?, ?)',
           [a.achievement_id, a.unlocked_at, a.claimed ? 1 : 0]
         );
       }
 
       for (const st of data.staffStats ?? []) {
-        await this.driver.run(
+        await tx.run(
           'INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory) VALUES (?, ?, ?, ?)',
           [st.staff_id, st.handled_count ?? 0, st.handled_volume ?? 0, st.custom_accessory ?? null]
         );
       }
 
       for (const d of data.debts ?? []) {
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO debts
            (id, type, person_name, principal_amount, repaid_amount, account_id, opened_date, due_date, note, is_settled, settled_at, is_archived, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -632,7 +633,7 @@ export class BackupService {
       }
 
       for (const dr of data.debtRepayments ?? []) {
-        await this.driver.run(
+        await tx.run(
           `INSERT INTO debt_repayments
            (id, debt_id, amount, account_id, repay_date, note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -650,7 +651,7 @@ export class BackupService {
 
       for (const s of data.appSettings ?? []) {
         if (!isExcludedSettingKey(s.key)) {
-          await this.driver.run(
+          await tx.run(
             'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
             [s.key, String(s.value)]
           );
@@ -685,17 +686,25 @@ export class BackupService {
        ORDER BY t.tx_date DESC, t.created_at DESC`
     );
 
-    const header = 'Ngày,Loại giao dịch,Danh mục,Tài khoản,Tài khoản đích,Số tiền (VNĐ),Ghi chú';
+    const header = [
+      t('csv.colDate'),
+      t('csv.colType'),
+      t('csv.colCategory'),
+      t('csv.colAccount'),
+      t('csv.colToAccount'),
+      t('csv.colAmount'),
+      t('csv.colNote'),
+    ].join(',');
     const lines = [header];
 
     for (const r of rows) {
       const typeLabel =
         r.type === 'INCOME'
-          ? 'Thu nhập'
+          ? t('csv.typeIncome')
           : r.type === 'EXPENSE'
-            ? 'Chi tiêu'
-            : 'Chuyển khoản';
-      const catLabel = r.type === 'TRANSFER' ? 'Chuyển khoản nội bộ' : (r.category_name ?? '');
+            ? t('csv.typeExpense')
+            : t('csv.typeTransfer');
+      const catLabel = r.type === 'TRANSFER' ? t('csv.internalTransfer') : (r.category_name ?? '');
       lines.push(
         [
           escapeCsvCell(r.tx_date),

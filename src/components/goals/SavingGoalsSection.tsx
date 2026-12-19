@@ -4,6 +4,7 @@ import { GOAL_COMPLETE_COINS, GOAL_COMPLETE_XP } from '../../domain/savingGoalSe
 import type { SavingGoalView } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { useModalBackHandler } from '../../utils/backNavigation';
 import {
   CategoryIcon,
   CUSTOM_COLOR_OPTIONS,
@@ -40,6 +41,10 @@ export function SavingGoalsSection() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [celebrationMsg, setCelebrationMsg] = useState<string | null>(null);
+
+  useModalBackHandler(confirmDeleteId !== null, () => setConfirmDeleteId(null));
+  useModalBackHandler(formMode !== null, () => setFormMode(null));
+  useModalBackHandler(moveMode !== null, () => setMoveMode(null));
 
   const totalSaved = savingGoals.reduce((sum, g) => sum + g.currentAmount, 0);
 

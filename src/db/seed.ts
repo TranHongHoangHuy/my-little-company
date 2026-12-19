@@ -68,10 +68,10 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
   const isFreshInstall = (existingAccounts[0]?.cnt ?? 0) === 0;
   const now = new Date().toISOString();
 
-  await driver.transaction(async () => {
+  await driver.transaction(async (tx) => {
     if (isFreshInstall) {
       for (const acc of DEFAULT_ACCOUNTS) {
-        await driver.run(
+        await tx.run(
           `INSERT INTO accounts (id, name, type, initial_balance, color, icon, is_archived, sort_order, created_at)
            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           [acc.id, acc.name, acc.type, acc.initialBalance, acc.color, acc.icon, acc.sortOrder, now]
@@ -79,12 +79,12 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
       }
     }
 
-    const existingCats = await driver.query<{ cnt: number }>(
+    const existingCats = await tx.query<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM categories'
     );
     if ((existingCats[0]?.cnt ?? 0) === 0) {
       for (const cat of DEFAULT_CATEGORIES) {
-        await driver.run(
+        await tx.run(
           `INSERT INTO categories (id, name, type, icon, color, is_default, sort_order)
            VALUES (?, ?, ?, ?, ?, 1, ?)`,
           [cat.id, cat.name, cat.type, cat.icon, cat.color, cat.sortOrder]
@@ -92,14 +92,14 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
       }
     }
 
-    await driver.run(
+    await tx.run(
       `INSERT OR IGNORE INTO company_state
        (id, level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month)
        VALUES (1, 1, 0, 100, 0, NULL, 0, NULL)`
     );
 
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
         [key, value]
       );
@@ -112,11 +112,11 @@ export async function seedDefaultsIfEmpty(driver: ISqliteDriver): Promise<void> 
       const initialLang = isTestEnv ? 'vi' : detectSystemLanguage();
       const initialCurrency = isTestEnv ? 'VND' : getDefaultCurrencyForLanguage(initialLang);
 
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
         ['language', initialLang]
       );
-      await driver.run(
+      await tx.run(
         'INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)',
         ['currency', initialCurrency]
       );

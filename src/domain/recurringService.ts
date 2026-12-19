@@ -229,6 +229,28 @@ export class RecurringService {
       throw new Error('Ngày đến hạn không hợp lệ');
     }
 
+    const nextCategoryId = input.categoryId ?? existing.categoryId;
+    if (input.categoryId !== undefined && input.categoryId !== existing.categoryId) {
+      const catRows = await this.driver.query<{ type: string }>(
+        'SELECT type FROM categories WHERE id = ?',
+        [nextCategoryId]
+      );
+      if (catRows.length === 0 || catRows[0].type !== existing.type) {
+        throw new Error('Danh mục không tồn tại hoặc không khớp loại thu/chi');
+      }
+    }
+
+    const nextAccountId = input.accountId ?? existing.accountId;
+    if (input.accountId !== undefined && input.accountId !== existing.accountId) {
+      const accRows = await this.driver.query<{ id: string }>(
+        'SELECT id FROM accounts WHERE id = ?',
+        [nextAccountId]
+      );
+      if (accRows.length === 0) {
+        throw new Error('Ví thanh toán không tồn tại');
+      }
+    }
+
     const nextFreq = input.frequency ?? existing.frequency;
     const [y, m, d] = nextDueDate.split('-').map(Number);
     const nextDayOfMonth =
@@ -247,8 +269,8 @@ export class RecurringService {
       [
         nextTitle,
         nextAmount,
-        input.categoryId ?? existing.categoryId,
-        input.accountId ?? existing.accountId,
+        nextCategoryId,
+        nextAccountId,
         nextFreq,
         nextDayOfMonth,
         nextDayOfWeek,
@@ -282,21 +304,27 @@ export class RecurringService {
     }
 
     const txDate = options?.txDate ?? tpl.nextDueDate;
-    const transaction = await this.ledger.createTransaction({
-      type: tpl.type,
-      amount: options?.overrideAmount ?? tpl.amount,
-      categoryId: tpl.categoryId,
-      accountId: tpl.accountId,
-      txDate,
-      note: tpl.note || `[Định kỳ] ${tpl.title}`,
+    const nextDueDate = computeNextRecurringDate(tpl.nextDueDate, tpl.frequency, tpl.dayOfMonth);
+    const transaction = await this.driver.transaction(async (tx) => {
+      const created = await this.ledger.createTransaction(
+        {
+          type: tpl.type,
+          amount: options?.overrideAmount ?? tpl.amount,
+          categoryId: tpl.categoryId,
+          accountId: tpl.accountId,
+          txDate,
+          note: tpl.note || `[Định kỳ] ${tpl.title}`,
+        },
+        { tx, deferSideEffects: true }
+      );
+      await tx.run(
+        'UPDATE recurring_templates SET next_due_date = ?, last_applied_date = ? WHERE id = ?',
+        [nextDueDate, txDate, id]
+      );
+      return created;
     });
 
-    const nextDueDate = computeNextRecurringDate(tpl.nextDueDate, tpl.frequency, tpl.dayOfMonth);
-    await this.driver.run(
-      'UPDATE recurring_templates SET next_due_date = ?, last_applied_date = ? WHERE id = ?',
-      [nextDueDate, txDate, id]
-    );
-
+    await this.ledger.finalizeTransactionSideEffects(transaction);
     return { transaction, nextDueDate };
   }
 

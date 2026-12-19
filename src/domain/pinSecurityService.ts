@@ -1,6 +1,8 @@
 import type { ISqliteDriver } from '../db/types';
 
 const PIN_PATTERN = /^\d{4,6}$/;
+const PBKDF2_PREFIX = 'pbkdf2_v1:';
+const PBKDF2_ITERATIONS = 100_000;
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
@@ -8,10 +10,32 @@ function bytesToHex(bytes: Uint8Array): string {
     .join('');
 }
 
-async function hashPin(salt: string, pin: string): Promise<string> {
+async function hashPinLegacySha256(salt: string, pin: string): Promise<string> {
   const data = new TextEncoder().encode(`${salt}:${pin}`);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
   return bytesToHex(new Uint8Array(digest));
+}
+
+async function hashPinPbkdf2(salt: string, pin: string): Promise<string> {
+  const enc = new TextEncoder();
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await globalThis.crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(salt),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256
+  );
+  return `${PBKDF2_PREFIX}${bytesToHex(new Uint8Array(derived))}`;
 }
 
 function generateSalt(): string {
@@ -43,18 +67,18 @@ export class PinSecurityService {
       throw new Error('Mã PIN phải gồm 4 đến 6 chữ số');
     }
     const salt = generateSalt();
-    const digest = await hashPin(salt, pin);
+    const digest = await hashPinPbkdf2(salt, pin);
 
-    await this.driver.transaction(async () => {
-      await this.driver.run(
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
         "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_salt', ?)",
         [salt]
       );
-      await this.driver.run(
+      await tx.run(
         "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_hash', ?)",
         [digest]
       );
-      await this.driver.run(
+      await tx.run(
         "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_length', ?)",
         [String(pin.length)]
       );
@@ -71,8 +95,28 @@ export class PinSecurityService {
     const storedHash = map.get('pin_hash');
     if (!salt || !storedHash) return false;
 
-    const candidateHash = await hashPin(salt, pin);
-    return candidateHash === storedHash;
+    if (storedHash.startsWith(PBKDF2_PREFIX)) {
+      const candidateHash = await hashPinPbkdf2(salt, pin);
+      return candidateHash === storedHash;
+    }
+
+    const legacyHash = await hashPinLegacySha256(salt, pin);
+    if (legacyHash !== storedHash) return false;
+
+    // Transparently upgrade verified legacy SHA-256 hash to PBKDF2
+    const upgradedSalt = generateSalt();
+    const upgradedHash = await hashPinPbkdf2(upgradedSalt, pin);
+    await this.driver.transaction(async (tx) => {
+      await tx.run(
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_salt', ?)",
+        [upgradedSalt]
+      );
+      await tx.run(
+        "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_hash', ?)",
+        [upgradedHash]
+      );
+    });
+    return true;
   }
 
   async changePin(oldPin: string, newPin: string): Promise<void> {

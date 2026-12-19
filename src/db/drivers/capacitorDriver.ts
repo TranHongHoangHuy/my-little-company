@@ -35,7 +35,6 @@ export async function deleteCapacitorDatabase(dbName: string): Promise<void> {
 
 export class CapacitorSqliteDriver implements ISqliteDriver {
   private readonly dbName: string;
-  private txDepth = 0;
   private mutex: Promise<void> = Promise.resolve();
 
   private constructor(dbName: string) {
@@ -53,6 +52,15 @@ export class CapacitorSqliteDriver implements ISqliteDriver {
       statements: 'PRAGMA foreign_keys = ON;',
       transaction: false,
     });
+    try {
+      await CapacitorSQLite.execute({
+        database: dbName,
+        statements: 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;',
+        transaction: false,
+      });
+    } catch {
+      // Some older Android WebView/SQLite builds may reject WAL pragmas
+    }
     return new CapacitorSqliteDriver(dbName);
   }
 
@@ -70,72 +78,95 @@ export class CapacitorSqliteDriver implements ISqliteDriver {
     }
   }
 
+  private createTxDriver(): ISqliteDriver {
+    const txDriver: ISqliteDriver = {
+      exec: async (sql: string) => {
+        await CapacitorSQLite.execute({
+          database: this.dbName,
+          statements: sql,
+          transaction: false,
+        });
+      },
+      run: async (sql: string, params: SqlParam[] = []): Promise<SqlRunResult> => {
+        const res = await CapacitorSQLite.run({
+          database: this.dbName,
+          statement: sql,
+          values: params,
+          transaction: false,
+        });
+        return {
+          changes: res.changes?.changes ?? 0,
+          lastId: res.changes?.lastId ?? 0,
+        };
+      },
+      query: async <T = Record<string, unknown>>(
+        sql: string,
+        params: SqlParam[] = []
+      ): Promise<T[]> => {
+        const res = await CapacitorSQLite.query({
+          database: this.dbName,
+          statement: sql,
+          values: params,
+        });
+        return (res.values ?? []) as T[];
+      },
+      transaction: async <T>(fn: (tx: ISqliteDriver) => Promise<T>): Promise<T> => fn(txDriver),
+      close: async () => {
+        throw new Error('Cannot close connection inside an active transaction');
+      },
+    };
+    return txDriver;
+  }
+
   async exec(sql: string): Promise<void> {
-    const runExec = async () => {
+    await this.enqueue(async () => {
       await CapacitorSQLite.execute({
         database: this.dbName,
         statements: sql,
-        transaction: this.txDepth === 0,
+        transaction: true,
       });
-    };
-    if (this.txDepth > 0) {
-      await runExec();
-      return;
-    }
-    await this.enqueue(runExec);
+    });
   }
 
   async run(sql: string, params: SqlParam[] = []): Promise<SqlRunResult> {
-    const executeRun = async (): Promise<SqlRunResult> => {
+    return this.enqueue(async () => {
       const res = await CapacitorSQLite.run({
         database: this.dbName,
         statement: sql,
         values: params,
-        transaction: this.txDepth === 0,
+        transaction: true,
       });
       return {
         changes: res.changes?.changes ?? 0,
         lastId: res.changes?.lastId ?? 0,
       };
-    };
-    if (this.txDepth > 0) {
-      return executeRun();
-    }
-    return this.enqueue(executeRun);
+    });
   }
 
   async query<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
-    const runQuery = async (): Promise<T[]> => {
+    return this.enqueue(async () => {
       const res = await CapacitorSQLite.query({
         database: this.dbName,
         statement: sql,
         values: params,
       });
       return (res.values ?? []) as T[];
-    };
-    if (this.txDepth > 0) {
-      return runQuery();
-    }
-    return this.enqueue(runQuery);
+    });
   }
 
-  async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.txDepth > 0) {
-      return fn();
-    }
+  async transaction<T>(fn: (tx: ISqliteDriver) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      this.txDepth += 1;
       await CapacitorSQLite.beginTransaction({ database: this.dbName });
+      const txDriver = this.createTxDriver();
       try {
-        const result = await fn();
+        const result = await fn(txDriver);
         await CapacitorSQLite.commitTransaction({ database: this.dbName });
-        this.txDepth -= 1;
         return result;
       } catch (err) {
         try {
           await CapacitorSQLite.rollbackTransaction({ database: this.dbName });
-        } finally {
-          this.txDepth -= 1;
+        } catch {
+          // Ignore rollback failure so the original error surfaces
         }
         throw err;
       }
@@ -143,6 +174,8 @@ export class CapacitorSqliteDriver implements ISqliteDriver {
   }
 
   async close(): Promise<void> {
-    await CapacitorSQLite.closeConnection({ database: this.dbName, readonly: false });
+    await this.enqueue(async () => {
+      await CapacitorSQLite.closeConnection({ database: this.dbName, readonly: false });
+    });
   }
 }

@@ -5,6 +5,7 @@ import type { RecurringFrequency, RecurringTemplateView } from '../../domain/typ
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { useModalBackHandler } from '../../utils/backNavigation';
 
 export function DueRecurringBanner() {
   const dueTemplates = useAppStore((s) => s.dueRecurringTemplates);
@@ -132,6 +133,7 @@ export function RecurringManagerCard() {
   const [autoApply, setAutoApply] = useState(false);
   const [note, setNote] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  useModalBackHandler(formOpen, () => setFormOpen(false));
 
   const filteredCats = categories.filter((c) => c.type === type);
 

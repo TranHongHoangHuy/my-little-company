@@ -3,6 +3,7 @@ import { Award, CheckCircle2, Download, X } from 'lucide-react';
 import type { CeoGrade, CeoReportCard } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { exportTextFile } from '../../utils/fileExport';
+import { useModalBackHandler } from '../../utils/backNavigation';
 
 interface CeoReportCardModalProps {
   card: CeoReportCard;
@@ -27,6 +28,7 @@ export function CeoReportCardModal({
   const { t, formatMoney } = useI18n();
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [year, month] = card.monthKey.split('-');
+  useModalBackHandler(true, onClose);
 
   const handleExportSummary = async () => {
     const lines = [

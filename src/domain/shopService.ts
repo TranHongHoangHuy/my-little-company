@@ -280,9 +280,9 @@ export class ShopService {
       throw new Error('Bạn đã sở hữu vật phẩm này rồi');
     }
 
-    await this.driver.transaction(async () => {
-      await this.progression.spendCoins(catalogItem.cost);
-      await this.driver.run(
+    await this.driver.transaction(async (tx) => {
+      await this.progression.spendCoins(catalogItem.cost, tx);
+      await tx.run(
         'INSERT INTO unlocked_items (item_id, unlocked_at, equipped) VALUES (?, ?, 1)',
         [itemId, new Date().toISOString()]
       );
@@ -312,22 +312,14 @@ export class ShopService {
     const rows = await this.driver.query<UnlockedRow>(
       'SELECT item_id, equipped FROM unlocked_items WHERE equipped = 1'
     );
-    const equippedItemIds = rows.map((r) => r.item_id);
-    const equippedSet = new Set(equippedItemIds);
-
-    let extraStaff = 0;
-    let speedSum = 0;
-    for (const item of SHOP_CATALOG) {
-      if (equippedSet.has(item.id)) {
-        extraStaff += item.staffBonus;
-        speedSum += item.speedBonus;
-      }
-    }
-
-    return {
-      equippedItemIds,
-      effectiveMaxStaff: Math.min(10, baseMaxStaff + extraStaff),
-      equipmentSpeedFactor: 1 + Math.min(0.55, speedSum),
-    };
+    const equippedSet = new Set(rows.map((r) => r.item_id));
+    const equippedItems: Pick<ShopItemView, 'id' | 'equipped' | 'staffBonus' | 'speedBonus'>[] =
+      SHOP_CATALOG.filter((item) => equippedSet.has(item.id)).map((item) => ({
+        id: item.id,
+        equipped: true,
+        staffBonus: item.staffBonus,
+        speedBonus: item.speedBonus,
+      }));
+    return computeOfficeModifiersFromItems(baseMaxStaff, equippedItems);
   }
 }

@@ -25,13 +25,29 @@ async function loadBytesFromIndexedDb(idbKey: string): Promise<Uint8Array | null
       const tx = db.transaction(IDB_STORE, 'readonly');
       const store = tx.objectStore(IDB_STORE);
       const getReq = store.get(idbKey);
+      let result: Uint8Array | null = null;
       getReq.onsuccess = () => {
         const val = getReq.result;
-        if (val instanceof Uint8Array) resolve(val);
-        else if (val instanceof ArrayBuffer) resolve(new Uint8Array(val));
-        else resolve(null);
+        if (val instanceof Uint8Array) result = val;
+        else if (val instanceof ArrayBuffer) result = new Uint8Array(val);
+        else result = null;
       };
-      getReq.onerror = () => reject(getReq.error);
+      getReq.onerror = () => {
+        db.close();
+        reject(getReq.error);
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(result);
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error('IndexedDB read aborted'));
+      };
     };
     req.onerror = () => reject(req.error);
   });
@@ -52,8 +68,18 @@ async function saveBytesToIndexedDb(idbKey: string, bytes: Uint8Array): Promise<
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
       store.put(bytes, idbKey);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error('IndexedDB write aborted'));
+      };
     };
     req.onerror = () => reject(req.error);
   });
@@ -75,8 +101,18 @@ export async function deleteBytesFromIndexedDb(dbName: string): Promise<void> {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
       store.delete(idbKey);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error('IndexedDB delete aborted'));
+      };
     };
     req.onerror = () => reject(req.error);
   });
@@ -88,7 +124,6 @@ export class SqlJsDriver implements ISqliteDriver {
   private idbKey: string;
   private dbName: string;
   private inMemoryPool: Map<string, Uint8Array> | null;
-  private txDepth = 0;
   private mutex: Promise<void> = Promise.resolve();
 
   private constructor(
@@ -158,8 +193,7 @@ export class SqlJsDriver implements ISqliteDriver {
     }
   }
 
-  private async maybePersist(): Promise<void> {
-    if (this.txDepth !== 0) return;
+  private async persistNow(): Promise<void> {
     if (this.inMemoryPool) {
       this.inMemoryPool.set(this.dbName, this.db.export());
     }
@@ -168,72 +202,79 @@ export class SqlJsDriver implements ISqliteDriver {
     }
   }
 
-  async exec(sql: string): Promise<void> {
-    if (this.txDepth > 0) {
-      this.db.exec(sql);
-      return;
+  private runQueryRaw<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): T[] {
+    const stmt = this.db.prepare(sql);
+    try {
+      stmt.bind(params);
+      const rows: T[] = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject() as T);
+      }
+      return rows;
+    } finally {
+      stmt.free();
     }
+  }
+
+  private runWriteRaw(sql: string, params: SqlParam[] = []): SqlRunResult {
+    this.db.run(sql, params);
+    const changes = this.db.getRowsModified();
+    const idRes = this.db.exec('SELECT last_insert_rowid() AS id');
+    const lastId =
+      idRes.length > 0 && idRes[0].values.length > 0 ? Number(idRes[0].values[0][0]) : 0;
+    return { changes, lastId };
+  }
+
+  private createTxDriver(): ISqliteDriver {
+    const txDriver: ISqliteDriver = {
+      exec: async (sql: string) => {
+        this.db.exec(sql);
+      },
+      run: async (sql: string, params: SqlParam[] = []) => this.runWriteRaw(sql, params),
+      query: async <T = Record<string, unknown>>(sql: string, params: SqlParam[] = []) =>
+        this.runQueryRaw<T>(sql, params),
+      transaction: async <T>(fn: (tx: ISqliteDriver) => Promise<T>) => fn(txDriver),
+      exportBytes: async () => this.db.export(),
+      close: async () => {
+        throw new Error('Cannot close database inside an active transaction');
+      },
+    };
+    return txDriver;
+  }
+
+  async exec(sql: string): Promise<void> {
     await this.enqueue(async () => {
       this.db.exec(sql);
-      await this.maybePersist();
+      await this.persistNow();
     });
   }
 
   async run(sql: string, params: SqlParam[] = []): Promise<SqlRunResult> {
-    const execute = async (): Promise<SqlRunResult> => {
-      this.db.run(sql, params);
-      const changes = this.db.getRowsModified();
-      const idRes = this.db.exec('SELECT last_insert_rowid() AS id');
-      const lastId = idRes.length > 0 && idRes[0].values.length > 0 ? Number(idRes[0].values[0][0]) : 0;
-      await this.maybePersist();
-      return { changes, lastId };
-    };
-
-    if (this.txDepth > 0) {
-      return execute();
-    }
-    return this.enqueue(execute);
+    return this.enqueue(async () => {
+      const result = this.runWriteRaw(sql, params);
+      await this.persistNow();
+      return result;
+    });
   }
 
   async query<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
-    const runQuery = (): T[] => {
-      const stmt = this.db.prepare(sql);
-      try {
-        stmt.bind(params);
-        const rows: T[] = [];
-        while (stmt.step()) {
-          rows.push(stmt.getAsObject() as T);
-        }
-        return rows;
-      } finally {
-        stmt.free();
-      }
-    };
-
-    if (this.txDepth > 0) {
-      return runQuery();
-    }
-    return this.enqueue(async () => runQuery());
+    return this.enqueue(async () => this.runQueryRaw<T>(sql, params));
   }
 
-  async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.txDepth > 0) {
-      return fn();
-    }
+  async transaction<T>(fn: (tx: ISqliteDriver) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      this.txDepth += 1;
       this.db.run('BEGIN IMMEDIATE;');
+      const txDriver = this.createTxDriver();
       try {
-        const result = await fn();
+        const result = await fn(txDriver);
         this.db.run('COMMIT;');
-        this.txDepth -= 1;
-        await this.maybePersist();
+        await this.persistNow();
         return result;
       } catch (err) {
         try {
           this.db.run('ROLLBACK;');
-        } finally {
-          this.txDepth -= 1;
+        } catch {
+          // Ignore rollback failure so original error surfaces
         }
         throw err;
       }
@@ -245,9 +286,11 @@ export class SqlJsDriver implements ISqliteDriver {
   }
 
   async close(): Promise<void> {
-    if (this.inMemoryPool) {
-      this.inMemoryPool.set(this.dbName, this.db.export());
-    }
-    this.db.close();
+    await this.enqueue(async () => {
+      if (this.inMemoryPool) {
+        this.inMemoryPool.set(this.dbName, this.db.export());
+      }
+      this.db.close();
+    });
   }
 }

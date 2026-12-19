@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core';
 import type { ISqliteDriver } from './types';
-import { deleteBytesFromIndexedDb, SqlJsDriver } from './drivers/sqlJsDriver';
 import {
   CapacitorSqliteDriver,
   DEFAULT_CAPACITOR_DB_NAME,
@@ -29,6 +28,7 @@ export async function createAppDatabase(options?: {
   } else if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
     driver = await CapacitorSqliteDriver.create(dbName);
   } else {
+    const { SqlJsDriver } = await import('./drivers/sqlJsDriver');
     driver = await SqlJsDriver.create({
       inMemory: options?.inMemory,
       dbName,
@@ -57,5 +57,6 @@ export async function deleteAppDatabase(
     await deleteCapacitorDatabase(dbName);
     return;
   }
+  const { deleteBytesFromIndexedDb } = await import('./drivers/sqlJsDriver');
   await deleteBytesFromIndexedDb(dbName);
 }

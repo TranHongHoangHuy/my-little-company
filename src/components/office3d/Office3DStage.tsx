@@ -17,7 +17,6 @@ import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/of
 import {
   buildSmartHuddleQuotes,
   OfficeSimulationWorld,
-  type SparkleBurst,
   type VisitorAgent,
 } from '../../simulation/officeWorld';
 import { useAppStore } from '../../store/useAppStore';
@@ -71,37 +70,82 @@ class WebGlErrorBoundary extends Component<
   }
 }
 
-function SparkleBurstsMesh({ bursts }: { bursts: SparkleBurst[] }) {
+const MAX_SPARKLE_BURSTS = 4;
+const SPARKLE_DOTS_PER_BURST = 8;
+
+function SparkleBurstsMesh({ world }: { world: OfficeSimulationWorld }) {
+  const groupRefs = useRef<Array<THREE.Group | null>>([]);
+  const dotRefs = useRef<Array<THREE.Mesh | null>>([]);
+
   const dots = useMemo(
     () =>
-      Array.from({ length: 8 }).map((_, i) => {
-        const angle = (i / 8) * Math.PI * 2;
+      Array.from({ length: SPARKLE_DOTS_PER_BURST }).map((_, i) => {
+        const angle = (i / SPARKLE_DOTS_PER_BURST) * Math.PI * 2;
         return { dx: Math.cos(angle), dz: Math.sin(angle), dy: 0.5 + (i % 3) * 0.35 };
       }),
     []
   );
 
+  const sharedGeo = useMemo(() => new THREE.OctahedronGeometry(0.11, 0), []);
+  const goldMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#FBBF24' }), []);
+  const emeraldMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#34D399' }), []);
+
+  useEffect(() => {
+    return () => {
+      sharedGeo.dispose();
+      goldMat.dispose();
+      emeraldMat.dispose();
+    };
+  }, [sharedGeo, goldMat, emeraldMat]);
+
+  useFrame(() => {
+    const bursts = world.sparkleBursts;
+    for (let bIdx = 0; bIdx < MAX_SPARKLE_BURSTS; bIdx += 1) {
+      const grp = groupRefs.current[bIdx];
+      if (!grp) continue;
+      const burst = bursts[bIdx];
+      if (!burst) {
+        grp.visible = false;
+        continue;
+      }
+      grp.visible = true;
+      const progress = Math.min(1, burst.age / burst.ttl);
+      const radius = 0.25 + progress * 1.15;
+      const scale = Math.max(0.05, 1 - progress);
+      grp.position.set(burst.x, burst.y + progress * 0.7, burst.z);
+
+      for (let dIdx = 0; dIdx < SPARKLE_DOTS_PER_BURST; dIdx += 1) {
+        const mesh = dotRefs.current[bIdx * SPARKLE_DOTS_PER_BURST + dIdx];
+        if (!mesh) continue;
+        const d = dots[dIdx];
+        mesh.position.set(d.dx * radius, d.dy * progress, d.dz * radius);
+        mesh.scale.setScalar(scale);
+      }
+    }
+  });
+
   return (
     <group>
-      {bursts.map((burst) => {
-        const progress = Math.min(1, burst.age / burst.ttl);
-        const radius = 0.25 + progress * 1.15;
-        const scale = Math.max(0.05, 1 - progress);
-        return (
-          <group key={burst.id} position={[burst.x, burst.y + progress * 0.7, burst.z]}>
-            {dots.map((d, idx) => (
-              <mesh
-                key={idx}
-                position={[d.dx * radius, d.dy * progress, d.dz * radius]}
-                scale={scale}
-              >
-                <octahedronGeometry args={[0.11, 0]} />
-                <meshBasicMaterial color={idx % 2 === 0 ? '#FBBF24' : '#34D399'} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
+      {Array.from({ length: MAX_SPARKLE_BURSTS }).map((_, bIdx) => (
+        <group
+          key={bIdx}
+          visible={false}
+          ref={(el) => {
+            groupRefs.current[bIdx] = el;
+          }}
+        >
+          {dots.map((__, dIdx) => (
+            <mesh
+              key={dIdx}
+              geometry={sharedGeo}
+              material={dIdx % 2 === 0 ? goldMat : emeraldMat}
+              ref={(el) => {
+                dotRefs.current[bIdx * SPARKLE_DOTS_PER_BURST + dIdx] = el;
+              }}
+            />
+          ))}
+        </group>
+      ))}
     </group>
   );
 }
@@ -211,7 +255,6 @@ function SceneController({
   onOverlayListChange,
 }: SceneControllerProps) {
   const { camera, size, gl, scene } = useThree();
-  const [burstsSnapshot, setBurstsSnapshot] = useState<SparkleBurst[]>([]);
   const [visitorsSnapshot, setVisitorsSnapshot] = useState<VisitorAgent[]>([]);
   const lastVisitorKeyRef = useRef('');
   const lastOverlayKeyRef = useRef('');
@@ -293,11 +336,6 @@ function SceneController({
     } else {
       frameAccumRef.current = 0;
       world.step(safeDt);
-    }
-
-    // Update sparkles when bursts are active
-    if (world.sparkleBursts.length > 0 || burstsSnapshot.length > 0) {
-      setBurstsSnapshot(world.sparkleBursts.map((b) => ({ ...b })));
     }
 
     const visitorKey = world.visitors.map((v) => v.profile.id).join('|');
@@ -445,12 +483,13 @@ function SceneController({
         halfDepth={halfDepth}
       />
 
-      <SparkleBurstsMesh bursts={burstsSnapshot} />
+      <SparkleBurstsMesh world={world} />
     </>
   );
 }
 
 export function Office3DStage({ visible, paused }: Office3DStageProps) {
+  const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const totalSummary = useAppStore((s) => s.totalSummary);
   const companyLevel = useAppStore((s) => s.companyState?.level ?? 1);
   const companyLevelTitle = useAppStore((s) => s.companyState?.levelTitle ?? 'Small Office');
@@ -467,7 +506,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const triggerDailyHuddle = useAppStore((s) => s.triggerDailyHuddle);
   const photoMode = useAppStore((s) => s.photoMode);
   const setPhotoMode = useAppStore((s) => s.setPhotoMode);
-  const simSpeed = useAppStore((s) => s.simSpeed);
   const batterySaver = useAppStore((s) => s.settings.batterySaver);
   const graphicsQuality = useAppStore((s) => s.settings.graphicsQuality);
   const hideBalance = useAppStore((s) => s.settings.hideBalance);
@@ -542,6 +580,10 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   }, [world, totalSummary.cashBalance, totalSummary.digitalBalance]);
 
   useEffect(() => {
+    prevCompletedGoalsRef.current = null;
+  }, [activeCompanyId, world]);
+
+  useEffect(() => {
     world.setSavingGoals(savingGoals);
     const completedIds = savingGoals.filter((g) => g.completed).map((g) => g.id);
     if (prevCompletedGoalsRef.current === null) {
@@ -577,10 +619,6 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     }
     setWorldRevision((v) => v + 1);
   }, [world, modifierSignature, officeModifiers, companyLevel]);
-
-  useEffect(() => {
-    world.setSpeedMultiplier(simSpeed === '2x' ? 2 : 1);
-  }, [world, simSpeed]);
 
   useEffect(() => {
     return subscribeSimulationJobs((job) => {

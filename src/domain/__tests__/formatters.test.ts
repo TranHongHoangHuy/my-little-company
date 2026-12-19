@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDaysIso,
+  formatMoney,
   formatNumberInputDots,
-  formatVnd,
   getNextMonthKey,
   getPreviousMonthKey,
   isValidIsoDate,
@@ -16,11 +16,11 @@ describe('formatters', () => {
   });
 
   it('formats VND amounts with dot separators and hidden mask', () => {
-    expect(formatVnd(15000000)).toBe('15.000.000 đ');
-    expect(formatVnd(15000000, { showPlus: true })).toBe('+15.000.000 đ');
-    expect(formatVnd(-35000)).toBe('-35.000 đ');
-    expect(formatVnd(0, { showPlus: true })).toBe('0 đ');
-    expect(formatVnd(999999, { hidden: true })).toBe('****** đ');
+    expect(formatMoney(15000000, 'VND')).toBe('15.000.000 đ');
+    expect(formatMoney(15000000, 'VND', { showPlus: true })).toBe('+15.000.000 đ');
+    expect(formatMoney(-35000, 'VND')).toBe('-35.000 đ');
+    expect(formatMoney(0, 'VND', { showPlus: true })).toBe('0 đ');
+    expect(formatMoney(999999, 'VND', { hidden: true })).toBe('****** đ');
     expect(formatNumberInputDots(150000)).toBe('150.000');
   });
 

@@ -14,6 +14,7 @@ import { getTodayIsoDate } from '../../domain/formatters';
 import type { DebtRepaymentRecord, DebtType, DebtView } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { useModalBackHandler } from '../../utils/backNavigation';
 
 type DebtFilter = 'OPEN' | 'LEND' | 'BORROW' | 'SETTLED';
 
@@ -54,6 +55,11 @@ export function DebtsSection() {
   // History Modal
   const [historyTarget, setHistoryTarget] = useState<DebtView | null>(null);
   const [repaymentLogs, setRepaymentLogs] = useState<DebtRepaymentRecord[]>([]);
+
+  useModalBackHandler(confirmDeleteId !== null, () => setConfirmDeleteId(null));
+  useModalBackHandler(createOpen, () => setCreateOpen(false));
+  useModalBackHandler(repayTarget !== null, () => setRepayTarget(null));
+  useModalBackHandler(historyTarget !== null, () => setHistoryTarget(null));
 
   const filteredDebts = useMemo(() => {
     switch (filter) {

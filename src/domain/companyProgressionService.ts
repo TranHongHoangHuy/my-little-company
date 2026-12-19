@@ -46,8 +46,8 @@ export function resolveLevelFromXp(xp: number): CompanyLevelInfo {
 export class CompanyProgressionService {
   constructor(private driver: ISqliteDriver) {}
 
-  private async getRow(): Promise<CompanyStateRow> {
-    const rows = await this.driver.query<CompanyStateRow>(
+  private async getRow(db: ISqliteDriver = this.driver): Promise<CompanyStateRow> {
+    const rows = await db.query<CompanyStateRow>(
       `SELECT level, xp, coins, streak_days, last_reward_date, daily_tx_reward_count, last_report_reward_month, last_huddle_date
        FROM company_state WHERE id = 1`
     );
@@ -78,13 +78,16 @@ export class CompanyProgressionService {
     };
   }
 
-  async rewardTransactionRecorded(activityDateIso: string): Promise<RewardOutcome> {
+  async rewardTransactionRecorded(
+    activityDateIso: string,
+    txDriver?: ISqliteDriver
+  ): Promise<RewardOutcome> {
     if (!isValidIsoDate(activityDateIso)) {
       throw new Error(`Ngày ghi nhận không hợp lệ: ${activityDateIso}`);
     }
 
-    return this.driver.transaction(async () => {
-      const row = await this.getRow();
+    const execute = async (tx: ISqliteDriver): Promise<RewardOutcome> => {
+      const row = await this.getRow(tx);
       const prevLevel = Number(row.level);
       const prevXp = Number(row.xp);
       const prevCoins = Number(row.coins);
@@ -108,7 +111,7 @@ export class CompanyProgressionService {
         const nextCoins = prevCoins + TX_REWARD_COINS;
         const nextLevel = resolveLevelFromXp(nextXp).level;
 
-        await this.driver.run(
+        await tx.run(
           `UPDATE company_state
            SET level = ?, xp = ?, coins = ?, daily_tx_reward_count = ?
            WHERE id = 1`,
@@ -137,7 +140,7 @@ export class CompanyProgressionService {
       const nextLevel = resolveLevelFromXp(nextXp).level;
 
       // Never deduct XP, Coins, or Level when streak resets after a multi-day gap
-      await this.driver.run(
+      await tx.run(
         `UPDATE company_state
          SET level = ?, xp = ?, coins = ?, streak_days = ?, last_reward_date = ?, daily_tx_reward_count = 1
          WHERE id = 1`,
@@ -152,7 +155,9 @@ export class CompanyProgressionService {
         newLevel: nextLevel,
         streakBonusAwarded,
       };
-    });
+    };
+
+    return txDriver ? execute(txDriver) : this.driver.transaction(execute);
   }
 
   async rewardMonthlyReportView(monthKey: string): Promise<RewardOutcome> {
@@ -160,8 +165,8 @@ export class CompanyProgressionService {
       throw new Error(`Tháng không hợp lệ: ${monthKey}`);
     }
 
-    return this.driver.transaction(async () => {
-      const row = await this.getRow();
+    return this.driver.transaction(async (tx) => {
+      const row = await this.getRow(tx);
       const prevLevel = Number(row.level);
 
       if (row.last_report_reward_month === monthKey) {
@@ -179,7 +184,7 @@ export class CompanyProgressionService {
       const nextCoins = Number(row.coins) + REPORT_REWARD_COINS;
       const nextLevel = resolveLevelFromXp(nextXp).level;
 
-      await this.driver.run(
+      await tx.run(
         `UPDATE company_state
          SET level = ?, xp = ?, coins = ?, last_report_reward_month = ?
          WHERE id = 1`,
@@ -202,8 +207,8 @@ export class CompanyProgressionService {
       throw new Error(`Ngày họp nhanh không hợp lệ: ${todayIso}`);
     }
 
-    return this.driver.transaction(async () => {
-      const row = await this.getRow();
+    return this.driver.transaction(async (tx) => {
+      const row = await this.getRow(tx);
       const prevLevel = Number(row.level);
 
       if (row.last_huddle_date === todayIso) {
@@ -221,7 +226,7 @@ export class CompanyProgressionService {
       const nextCoins = Number(row.coins) + HUDDLE_REWARD_COINS;
       const nextLevel = resolveLevelFromXp(nextXp).level;
 
-      await this.driver.run(
+      await tx.run(
         `UPDATE company_state
          SET level = ?, xp = ?, coins = ?, last_huddle_date = ?
          WHERE id = 1`,
@@ -239,19 +244,23 @@ export class CompanyProgressionService {
     });
   }
 
-  async grantBonusReward(xpAmount: number, coinAmount: number): Promise<RewardOutcome> {
+  async grantBonusReward(
+    xpAmount: number,
+    coinAmount: number,
+    txDriver?: ISqliteDriver
+  ): Promise<RewardOutcome> {
     if (!Number.isSafeInteger(xpAmount) || xpAmount < 0 || !Number.isSafeInteger(coinAmount) || coinAmount < 0) {
       throw new Error('Giá trị thưởng XP/Xu không hợp lệ');
     }
 
-    return this.driver.transaction(async () => {
-      const row = await this.getRow();
+    const execute = async (tx: ISqliteDriver): Promise<RewardOutcome> => {
+      const row = await this.getRow(tx);
       const prevLevel = Number(row.level);
       const nextXp = Number(row.xp) + xpAmount;
       const nextCoins = Number(row.coins) + coinAmount;
       const nextLevel = resolveLevelFromXp(nextXp).level;
 
-      await this.driver.run(
+      await tx.run(
         'UPDATE company_state SET level = ?, xp = ?, coins = ? WHERE id = 1',
         [nextLevel, nextXp, nextCoins]
       );
@@ -264,23 +273,27 @@ export class CompanyProgressionService {
         newLevel: nextLevel,
         streakBonusAwarded: false,
       };
-    });
+    };
+
+    return txDriver ? execute(txDriver) : this.driver.transaction(execute);
   }
 
-  async spendCoins(cost: number): Promise<{ remainingCoins: number }> {
+  async spendCoins(cost: number, txDriver?: ISqliteDriver): Promise<{ remainingCoins: number }> {
     if (!Number.isSafeInteger(cost) || cost <= 0) {
       throw new Error('Số Xu thanh toán không hợp lệ');
     }
 
-    return this.driver.transaction(async () => {
-      const row = await this.getRow();
+    const execute = async (tx: ISqliteDriver): Promise<{ remainingCoins: number }> => {
+      const row = await this.getRow(tx);
       const currentCoins = Number(row.coins);
       if (currentCoins < cost) {
         throw new Error('Bạn chưa đủ Xu Công Ty để mua vật phẩm này');
       }
       const remainingCoins = currentCoins - cost;
-      await this.driver.run('UPDATE company_state SET coins = ? WHERE id = 1', [remainingCoins]);
+      await tx.run('UPDATE company_state SET coins = ? WHERE id = 1', [remainingCoins]);
       return { remainingCoins };
-    });
+    };
+
+    return txDriver ? execute(txDriver) : this.driver.transaction(execute);
   }
 }

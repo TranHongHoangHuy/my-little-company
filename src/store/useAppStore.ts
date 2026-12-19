@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { soundManager } from '../audio/soundManager';
-import { createAppDatabase, deleteAppDatabase, type AppDatabase } from '../db/database';
+import { createAppDatabase, deleteAppDatabase } from '../db/database';
 import type { ISqliteDriver } from '../db/types';
 import { AccountService, computeTotalSummary } from '../domain/accountService';
 import { AchievementService } from '../domain/achievementService';
@@ -12,407 +12,59 @@ import { CompanyProgressionService } from '../domain/companyProgressionService';
 import {
   CompanyRegistryStorage,
   DEFAULT_COMPANY_ID,
-  type CompanyProfile,
   type GlobalAppPreferences,
 } from '../domain/companyRegistry';
 import { DebtService, summarizeDebts } from '../domain/debtService';
 import { getTodayIsoDate } from '../domain/formatters';
-import { LedgerService, type TransactionInput } from '../domain/ledgerService';
+import { LedgerService } from '../domain/ledgerService';
 import { PinSecurityService } from '../domain/pinSecurityService';
 import { QuestService } from '../domain/questService';
 import { RecurringService } from '../domain/recurringService';
 import { ReportService } from '../domain/reportService';
 import { SavingGoalService } from '../domain/savingGoalService';
-import {
-  SettingsService,
-  type AppSettingsState,
-  type BooleanSettingKey,
-} from '../domain/settingsService';
+import { SettingsService } from '../domain/settingsService';
 import { ShopService, computeOfficeModifiersFromItems } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
 import { StaffStatsService } from '../domain/staffStatsService';
 import {
   getDefaultCurrencyForLanguage,
-  isValidLanguageCode,
   setActiveLocale,
   type CurrencyCode,
-  type LanguageCode,
 } from '../i18n';
 import {
   cleanupOrphanReceiptFiles,
   deleteReceiptFile,
 } from '../utils/receiptMedia';
 import type {
-  AccountType,
-  AccountWithBalance,
-  AchievementView,
-  Category,
-  CategoryType,
-  CeoReportCard,
-  CfoInsightSummary,
-  CompanyState,
-  DailyTransactionGroup,
-  DebtRepaymentRecord,
-  DebtSummary,
-  DebtType,
-  DebtView,
   GraphicsQuality,
   LightingMode,
-  MonthlyBudgetItem,
-  MonthlyReport,
-  MonthlyTrendPoint,
-  OfficeJobEvent,
-  OfficeModifiers,
-  QuestItemView,
-  RecurringFrequency,
-  RecurringTemplateView,
-  RewardOutcome,
-  SavingGoalView,
-  ShopItemView,
-  StaffAccessory,
-  StaffStatView,
-  TotalSummary,
-  TransactionRecord,
 } from '../domain/types';
+import {
+  applyGlobalPrefsToDb,
+  collectAllCompanyCameraReceiptUris,
+  readGlobalPrefsFromDb,
+} from './companyPrefsSync';
+import {
+  DEFAULT_MODIFIERS,
+  DEFAULT_SETTINGS_STATE,
+  type AppStoreState,
+  type ServiceContainer,
+  type ShopSubTab,
+} from './storeTypes';
 
-export type AppTab = 'OFFICE' | 'HISTORY' | 'REPORTS' | 'SHOP' | 'SETTINGS';
-export type ShopSubTab = 'QUESTS' | 'ACHIEVEMENTS' | 'SHOP';
-export type ReportsSubTab = 'ANALYTICS' | 'DEBTS';
-export type SimSpeed = '1x' | '2x';
-
-export interface AppStoreState {
-  isReady: boolean;
-  initError: string | null;
-  activeTab: AppTab;
-  shopSubTab: ShopSubTab;
-  reportsSubTab: ReportsSubTab;
-  selectedMonthKey: string;
-  historyAccountId: string | null;
-  historySearchQuery: string;
-
-  accounts: AccountWithBalance[];
-  allAccounts: AccountWithBalance[];
-  categories: Category[];
-  allCategories: Category[];
-  savingGoals: SavingGoalView[];
-  recurringTemplates: RecurringTemplateView[];
-  dueRecurringTemplates: RecurringTemplateView[];
-  totalSummary: TotalSummary;
-  currentMonthReport: MonthlyReport | null;
-  historyGroups: DailyTransactionGroup[];
-  selectedMonthReport: MonthlyReport | null;
-  sixMonthTrend: MonthlyTrendPoint[];
-  ceoReportCard: CeoReportCard | null;
-  budgets: MonthlyBudgetItem[];
-  debts: DebtView[];
-  debtSummary: DebtSummary;
-  cfoInsight: CfoInsightSummary | null;
-  companyState: CompanyState | null;
-  shopItems: ShopItemView[];
-  quests: QuestItemView[];
-  claimableQuestCount: number;
-  achievements: AchievementView[];
-  claimableAchievementCount: number;
-  staffStats: StaffStatView[];
-  officeModifiers: OfficeModifiers;
-  settings: AppSettingsState;
-
-  companies: CompanyProfile[];
-  activeCompanyId: string;
-  isSwitchingCompany: boolean;
-
-  pinEnabled: boolean;
-  pinLength: number;
-  isLocked: boolean;
-
-  simSpeed: SimSpeed;
-  photoMode: boolean;
-  floatingJobs: OfficeJobEvent[];
-  quickAddOpen: boolean;
-  editingTransaction: TransactionRecord | null;
-  quickAddPresetDate: string | null;
-
-  initApp: (options?: { inMemory?: boolean; driverOverride?: ISqliteDriver }) => Promise<void>;
-  closeAppDb: () => Promise<void>;
-  setActiveTab: (tab: AppTab) => Promise<void>;
-  setShopSubTab: (sub: ShopSubTab) => void;
-  openQuestsTab: () => Promise<void>;
-  setReportsSubTab: (sub: ReportsSubTab) => void;
-  openDebtsTab: () => Promise<void>;
-  setSelectedMonth: (monthKey: string) => Promise<void>;
-  setHistoryFilter: (filter: { accountId?: string | null; searchQuery?: string }) => Promise<void>;
-  toggleHideBalance: () => Promise<void>;
-  setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
-  setGraphicsQuality: (quality: GraphicsQuality) => Promise<void>;
-  setLightingMode: (mode: LightingMode) => Promise<void>;
-  cycleLightingMode: () => Promise<LightingMode>;
-  setLanguage: (lang: LanguageCode) => Promise<void>;
-  setCurrency: (currency: CurrencyCode) => Promise<void>;
-  setSimSpeed: (speed: SimSpeed) => void;
-  setPhotoMode: (enabled: boolean) => void;
-  subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
-  dismissFloatingJob: (jobId: string) => void;
-  skipAllJobs: () => void;
-
-  openQuickAdd: (tx?: TransactionRecord | null, presetDate?: string | null) => void;
-  closeQuickAdd: () => void;
-  getNoteSuggestions: (categoryId: string, limit?: number) => Promise<string[]>;
-
-  saveTransaction: (input: TransactionInput, editId?: string) => Promise<TransactionRecord>;
-  removeTransaction: (id: string) => Promise<void>;
-  saveBudget: (categoryId: string, limitAmount: number) => Promise<void>;
-  removeBudget: (categoryId: string) => Promise<void>;
-
-  createWallet: (input: {
-    name: string;
-    type: AccountType;
-    initialBalance?: number;
-  }) => Promise<AccountWithBalance>;
-  updateWallet: (
-    id: string,
-    input: { name?: string; initialBalance?: number }
-  ) => Promise<AccountWithBalance>;
-  toggleArchiveWallet: (id: string, archived: boolean) => Promise<void>;
-
-  createCategory: (input: {
-    name: string;
-    type: CategoryType;
-    icon?: string;
-    color?: string;
-  }) => Promise<Category>;
-  updateCategory: (
-    id: string,
-    input: { name?: string; icon?: string; color?: string }
-  ) => Promise<Category>;
-  toggleArchiveCategory: (id: string, archived: boolean) => Promise<void>;
-
-  createSavingGoal: (input: {
-    name: string;
-    targetAmount: number;
-    accountId: string;
-    icon?: string;
-    color?: string;
-    initialAmount?: number;
-  }) => Promise<SavingGoalView>;
-  updateSavingGoal: (
-    id: string,
-    input: {
-      name?: string;
-      targetAmount?: number;
-      icon?: string;
-      color?: string;
-      accountId?: string;
-    }
-  ) => Promise<SavingGoalView>;
-  allocateToSavingGoal: (
-    id: string,
-    amount: number
-  ) => Promise<{ goal: SavingGoalView; justCompleted: boolean; reward: RewardOutcome | null }>;
-  withdrawFromSavingGoal: (id: string, amount: number) => Promise<SavingGoalView>;
-  removeSavingGoal: (id: string) => Promise<void>;
-
-  createRecurringTemplate: (input: {
-    title: string;
-    type: 'INCOME' | 'EXPENSE';
-    amount: number;
-    categoryId: string;
-    accountId: string;
-    frequency: RecurringFrequency;
-    startDate: string;
-    autoApply?: boolean;
-    note?: string;
-  }) => Promise<RecurringTemplateView>;
-  updateRecurringTemplate: (
-    id: string,
-    input: {
-      title?: string;
-      amount?: number;
-      categoryId?: string;
-      accountId?: string;
-      frequency?: RecurringFrequency;
-      nextDueDate?: string;
-      autoApply?: boolean;
-      isActive?: boolean;
-      note?: string;
-    }
-  ) => Promise<RecurringTemplateView>;
-  removeRecurringTemplate: (id: string) => Promise<void>;
-  applyDueRecurring: (
-    id: string,
-    options?: { overrideAmount?: number; txDate?: string }
-  ) => Promise<{ transaction: TransactionRecord; nextDueDate: string }>;
-  skipDueRecurring: (id: string) => Promise<{ nextDueDate: string }>;
-
-  purchaseShopItem: (itemId: string) => Promise<ShopItemView>;
-  toggleEquipShopItem: (itemId: string, equipped: boolean) => Promise<void>;
-  claimQuest: (questKey: string) => Promise<RewardOutcome>;
-  claimAchievement: (achievementId: string) => Promise<RewardOutcome>;
-  setStaffAccessory: (staffId: string, accessory: StaffAccessory | null) => Promise<void>;
-  triggerDailyHuddle: () => Promise<RewardOutcome>;
-
-  createDebt: (input: {
-    type: DebtType;
-    personName: string;
-    principalAmount: number;
-    accountId: string;
-    openedDate?: string;
-    dueDate?: string | null;
-    note?: string;
-  }) => Promise<DebtView>;
-  recordDebtRepayment: (input: {
-    debtId: string;
-    amount: number;
-    accountId?: string;
-    repayDate?: string;
-    note?: string;
-  }) => Promise<{ debt: DebtView; justSettled: boolean; reward: RewardOutcome | null }>;
-  removeDebt: (id: string) => Promise<void>;
-  getDebtRepayments: (debtId: string) => Promise<DebtRepaymentRecord[]>;
-
-  setupPin: (pin: string) => Promise<void>;
-  verifyAndUnlockPin: (pin: string) => Promise<boolean>;
-  changePin: (oldPin: string, newPin: string) => Promise<void>;
-  disablePin: (currentPin: string) => Promise<void>;
-  lockApp: () => void;
-
-  exportBackupJson: () => Promise<string>;
-  restoreBackupJson: (jsonText: string) => Promise<{ accountCount: number; transactionCount: number }>;
-  exportTransactionsCsv: () => Promise<string>;
-  cleanupOrphanReceipts: () => Promise<{ deletedCount: number; freedBytes: number }>;
-  refreshAll: () => Promise<void>;
-
-  switchCompany: (companyId: string) => Promise<void>;
-  createCompany: (input: {
-    name: string;
-    color?: string;
-    currency?: CurrencyCode;
-  }) => Promise<CompanyProfile>;
-  updateCompany: (companyId: string, input: { name: string; color?: string }) => Promise<void>;
-  deleteCompany: (companyId: string) => Promise<void>;
-}
-
-interface ServiceContainer {
-  db: AppDatabase;
-  accounts: AccountService;
-  categoryService: CategoryService;
-  savingGoals: SavingGoalService;
-  recurring: RecurringService;
-  ledger: LedgerService;
-  reports: ReportService;
-  budgets: BudgetService;
-  debts: DebtService;
-  cfo: CfoInsightService;
-  progression: CompanyProgressionService;
-  shop: ShopService;
-  quests: QuestService;
-  achievements: AchievementService;
-  staffStats: StaffStatsService;
-  backup: BackupService;
-  pin: PinSecurityService;
-  settings: SettingsService;
-  bus: SimulationBus;
-  unsubBus: () => void;
-}
-
-const DEFAULT_SETTINGS_STATE: AppSettingsState = {
-  hideBalance: false,
-  sfxEnabled: true,
-  bgmEnabled: true,
-  batterySaver: false,
-  graphicsQuality: 'BALANCED',
-  lightingMode: 'AUTO',
-  language: 'vi',
-  currency: 'VND',
-  lastAccountId: 'acc_cash',
-  lastExpenseCategoryId: 'cat_exp_food',
-  lastIncomeCategoryId: 'cat_inc_salary',
-};
-
-const DEFAULT_MODIFIERS: OfficeModifiers = {
-  equippedItemIds: [],
-  effectiveMaxStaff: 5,
-  equipmentSpeedFactor: 1,
-};
-
-async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<GlobalAppPreferences> {
-  const rows = await driver.query<{ key: string; value: string }>(
-    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'graphics_quality', 'pin_hash', 'pin_salt', 'pin_length')"
-  );
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const rawLang = map.get('language');
-  const rawQuality = map.get('graphics_quality');
-  const batterySaver = map.get('battery_saver') === 'true';
-  const graphicsQuality: GraphicsQuality =
-    rawQuality === 'LOW' || rawQuality === 'BALANCED' || rawQuality === 'HIGH'
-      ? rawQuality
-      : batterySaver
-        ? 'LOW'
-        : 'BALANCED';
-  const pinHash = map.get('pin_hash') ?? null;
-  const pinSalt = map.get('pin_salt') ?? null;
-  const rawPinLen = map.get('pin_length');
-  const pinLength = rawPinLen ? Number(rawPinLen) : null;
-  return {
-    language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
-    sfxEnabled: map.get('sfx_enabled') !== 'false',
-    bgmEnabled: map.get('bgm_enabled') !== 'false',
-    batterySaver: graphicsQuality === 'LOW',
-    graphicsQuality,
-    pinHash,
-    pinSalt,
-    pinLength: pinLength && Number.isFinite(pinLength) ? pinLength : null,
-  };
-}
-
-async function applyGlobalPrefsToDb(
-  driver: ISqliteDriver,
-  prefs: GlobalAppPreferences
-): Promise<void> {
-  const entries: Array<[string, string]> = [];
-  if (prefs.language) entries.push(['language', prefs.language]);
-  if (typeof prefs.sfxEnabled === 'boolean') {
-    entries.push(['sfx_enabled', prefs.sfxEnabled ? 'true' : 'false']);
-  }
-  if (typeof prefs.bgmEnabled === 'boolean') {
-    entries.push(['bgm_enabled', prefs.bgmEnabled ? 'true' : 'false']);
-  }
-  if (prefs.graphicsQuality) {
-    entries.push(['graphics_quality', prefs.graphicsQuality]);
-    entries.push(['battery_saver', prefs.graphicsQuality === 'LOW' ? 'true' : 'false']);
-  } else if (typeof prefs.batterySaver === 'boolean') {
-    entries.push(['battery_saver', prefs.batterySaver ? 'true' : 'false']);
-    entries.push(['graphics_quality', prefs.batterySaver ? 'LOW' : 'BALANCED']);
-  }
-
-  for (const [key, val] of entries) {
-    await driver.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [key, val]);
-  }
-
-  if (prefs.pinHash && prefs.pinSalt) {
-    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_hash', ?)", [
-      prefs.pinHash,
-    ]);
-    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_salt', ?)", [
-      prefs.pinSalt,
-    ]);
-    await driver.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_length', ?)", [
-      String(prefs.pinLength ?? 4),
-    ]);
-  } else if (prefs.pinHash === null) {
-    await driver.run(
-      "DELETE FROM app_settings WHERE key IN ('pin_salt', 'pin_hash', 'pin_length')"
-    );
-  }
-}
+export type { AppStoreState, AppTab, ReportsSubTab, ShopSubTab } from './storeTypes';
 
 export function createAppStore() {
   let services: ServiceContainer | null = null;
+  let activeDbName = '';
   let registryStorage: CompanyRegistryStorage | null = null;
   let inMemoryMode = false;
   let inMemoryPool: Map<string, Uint8Array> | undefined = undefined;
   let driverOverrideRef: ISqliteDriver | undefined = undefined;
   let loadAllInFlight: Promise<void> | null = null;
   let loadAllPending = false;
+  let historyQuerySeq = 0;
+  const simulationBus = new SimulationBus();
   const currentMonth = getTodayIsoDate().slice(0, 7);
 
   return create<AppStoreState>((set, get) => {
@@ -436,6 +88,17 @@ export function createAppStore() {
       reg.saveGlobalPrefs({ ...existing, ...patch });
     };
 
+    const listAllActiveCameraUris = async (svc: ServiceContainer): Promise<string[]> => {
+      return collectAllCompanyCameraReceiptUris({
+        activeDbName,
+        activeLedger: svc.ledger,
+        companies: requireRegistry().loadRegistry().companies,
+        inMemoryMode,
+        inMemoryPool,
+        hasDriverOverride: Boolean(driverOverrideRef),
+      });
+    };
+
     const openCompanyConnection = async (
       dbName: string,
       options?: { initialCurrency?: CurrencyCode }
@@ -446,6 +109,7 @@ export function createAppStore() {
         dbName,
         inMemoryPool,
       });
+      activeDbName = dbName;
 
       const settings = new SettingsService(db.driver);
       if (options?.initialCurrency) {
@@ -464,7 +128,7 @@ export function createAppStore() {
       const accounts = new AccountService(db.driver);
       const categoryService = new CategoryService(db.driver);
       const progression = new CompanyProgressionService(db.driver);
-      const bus = new SimulationBus();
+      const bus = simulationBus;
       const savingGoals = new SavingGoalService(db.driver, accounts, progression, bus);
       const staffStats = new StaffStatsService(db.driver);
       const ledger = new LedgerService(db.driver, progression, bus, staffStats);
@@ -478,12 +142,6 @@ export function createAppStore() {
       const achievements = new AchievementService(db.driver, progression);
       const backup = new BackupService(db.driver);
       const pin = new PinSecurityService(db.driver);
-
-      const unsubBus = bus.subscribe((evt) => {
-        set((state) => ({
-          floatingJobs: [...state.floatingJobs.slice(-7), evt],
-        }));
-      });
 
       services = {
         db,
@@ -505,7 +163,6 @@ export function createAppStore() {
         pin,
         settings,
         bus,
-        unsubBus,
       };
 
       const initialSettings = await settings.getSettings();
@@ -716,9 +373,7 @@ export function createAppStore() {
       pinLength: 4,
       isLocked: false,
 
-      simSpeed: '1x',
       photoMode: false,
-      floatingJobs: [],
       quickAddOpen: false,
       editingTransaction: null,
       quickAddPresetDate: null,
@@ -758,10 +413,10 @@ export function createAppStore() {
         loadAllInFlight = null;
         loadAllPending = false;
         if (services) {
-          services.unsubBus();
           await services.db.close();
           services = null;
         }
+        activeDbName = '';
         registryStorage = null;
         inMemoryMode = false;
         inMemoryPool = undefined;
@@ -840,11 +495,13 @@ export function createAppStore() {
         }));
         const svc = requireServices();
         const { selectedMonthKey, historyAccountId, historySearchQuery } = get();
+        const seq = ++historyQuerySeq;
         const historyGroups = await svc.ledger.queryTransactions({
           monthKey: selectedMonthKey,
           accountId: historyAccountId ?? undefined,
           searchQuery: historySearchQuery || undefined,
         });
+        if (seq !== historyQuerySeq) return;
         set({ historyGroups });
       },
 
@@ -937,20 +594,11 @@ export function createAppStore() {
         await loadAllData();
       },
 
-      setSimSpeed: (speed) => set({ simSpeed: speed }),
       setPhotoMode: (enabled) => {
         soundManager.playTap();
         set({ photoMode: enabled });
       },
-      subscribeSimulationJobs: (listener) => {
-        if (!services) return () => {};
-        return services.bus.subscribe(listener);
-      },
-      dismissFloatingJob: (jobId) =>
-        set((state) => ({
-          floatingJobs: state.floatingJobs.filter((j) => j.jobId !== jobId),
-        })),
-      skipAllJobs: () => set({ floatingJobs: [] }),
+      subscribeSimulationJobs: (listener) => simulationBus.subscribe(listener),
 
       openQuickAdd: (tx = null, presetDate = null) => {
         soundManager.playTap();
@@ -987,7 +635,7 @@ export function createAppStore() {
           previousTx.receiptUri &&
           previousTx.receiptUri !== saved.receiptUri
         ) {
-          const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+          const activeUris = await listAllActiveCameraUris(svc);
           if (!activeUris.includes(previousTx.receiptUri)) {
             await deleteReceiptFile(previousTx.receiptUri, 'CAMERA').catch(() => undefined);
           }
@@ -1012,7 +660,7 @@ export function createAppStore() {
         const previousTx = await svc.ledger.getTransactionById(id);
         await svc.ledger.deleteTransaction(id);
         if (previousTx?.receiptSource === 'CAMERA' && previousTx.receiptUri) {
-          const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+          const activeUris = await listAllActiveCameraUris(svc);
           if (!activeUris.includes(previousTx.receiptUri)) {
             await deleteReceiptFile(previousTx.receiptUri, 'CAMERA').catch(() => undefined);
           }
@@ -1252,6 +900,15 @@ export function createAppStore() {
         const svc = requireServices();
         const ok = await svc.pin.verifyPin(pin);
         if (ok) {
+          const snap = await readGlobalPrefsFromDb(svc.db.driver);
+          const existing = requireRegistry().loadGlobalPrefs();
+          if (snap.pinHash && snap.pinHash !== existing?.pinHash) {
+            mergeGlobalPrefs({
+              pinHash: snap.pinHash,
+              pinSalt: snap.pinSalt,
+              pinLength: snap.pinLength,
+            });
+          }
           set({ isLocked: false });
         }
         return ok;
@@ -1310,7 +967,7 @@ export function createAppStore() {
 
       cleanupOrphanReceipts: async () => {
         const svc = requireServices();
-        const activeUris = await svc.ledger.listActiveCameraReceiptUris();
+        const activeUris = await listAllActiveCameraUris(svc);
         return cleanupOrphanReceiptFiles(activeUris);
       },
 
@@ -1328,7 +985,6 @@ export function createAppStore() {
         loadAllPending = false;
         try {
           if (services) {
-            services.unsubBus();
             await services.db.close();
             services = null;
           }
@@ -1340,7 +996,6 @@ export function createAppStore() {
           set({
             companies: nextReg.companies,
             activeCompanyId: companyId,
-            floatingJobs: [],
             historyAccountId: null,
             historySearchQuery: '',
             quickAddOpen: false,
@@ -1371,7 +1026,6 @@ export function createAppStore() {
         loadAllPending = false;
         try {
           if (services) {
-            services.unsubBus();
             await services.db.close();
             services = null;
           }
@@ -1384,7 +1038,6 @@ export function createAppStore() {
           set({
             companies: next.companies,
             activeCompanyId: created.id,
-            floatingJobs: [],
             historyAccountId: null,
             historySearchQuery: '',
             quickAddOpen: false,
@@ -1424,6 +1077,10 @@ export function createAppStore() {
             inMemoryPool,
           });
           reg.saveRegistry(next);
+          if (services) {
+            const activeUris = await listAllActiveCameraUris(services);
+            await cleanupOrphanReceiptFiles(activeUris).catch(() => undefined);
+          }
           soundManager.playTap();
           set({ companies: next.companies });
           return;
@@ -1434,7 +1091,6 @@ export function createAppStore() {
         loadAllPending = false;
         try {
           if (services) {
-            services.unsubBus();
             await services.db.close();
             services = null;
           }
@@ -1448,10 +1104,14 @@ export function createAppStore() {
           const nextActive = next.companies.find((c) => c.id === nextActiveId) ?? next.companies[0];
           await openCompanyConnection(nextActive.dbName);
 
+          if (services) {
+            const activeUris = await listAllActiveCameraUris(services);
+            await cleanupOrphanReceiptFiles(activeUris).catch(() => undefined);
+          }
+
           set({
             companies: next.companies,
             activeCompanyId: nextActive.id,
-            floatingJobs: [],
             historyAccountId: null,
             historySearchQuery: '',
             quickAddOpen: false,
