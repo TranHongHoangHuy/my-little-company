@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Delete, Lock } from 'lucide-react';
+import { Delete, Fingerprint, Lock } from 'lucide-react';
 import { soundManager } from '../../audio/soundManager';
 import { useI18n } from '../../i18n/useI18n';
 import { useAppStore } from '../../store/useAppStore';
+import { isBiometricAvailable } from '../../utils/nativeBridges';
 
 const PIN_LOCKOUT_STORAGE_KEY = 'mlc_pin_lockout_v1';
 
@@ -45,8 +46,24 @@ function writePersistedLockout(attempts: number, lockedUntil: number | null): vo
 
 export function PinLockScreen() {
   const pinLength = useAppStore((s) => s.pinLength);
+  const biometricEnabled = useAppStore((s) => s.settings.biometricEnabled);
   const verifyAndUnlockPin = useAppStore((s) => s.verifyAndUnlockPin);
+  const unlockWithBiometric = useAppStore((s) => s.unlockWithBiometric);
   const { t } = useI18n();
+  const [bioReady, setBioReady] = useState(false);
+
+  useEffect(() => {
+    if (!biometricEnabled) return;
+    let active = true;
+    void isBiometricAvailable().then((avail) => {
+      if (!active || !avail) return;
+      setBioReady(true);
+      void unlockWithBiometric();
+    });
+    return () => {
+      active = false;
+    };
+  }, [biometricEnabled, unlockWithBiometric]);
 
   const [initialLockout] = useState(() => readPersistedLockout());
   const [entered, setEntered] = useState('');
@@ -119,7 +136,7 @@ export function PinLockScreen() {
   };
 
   return (
-    <main className="mx-auto flex h-full w-full max-w-md flex-col items-center justify-between bg-gradient-to-b from-sky-100 via-slate-50 to-amber-50 px-6 py-10">
+    <main className="mx-auto flex h-full w-full max-w-md flex-col items-center justify-between bg-gradient-to-b from-sky-100 via-slate-50 to-amber-50 px-6 py-10 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
       <div className="mt-8 flex flex-col items-center text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-3xl border-b-4 border-blue-800 bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md">
           <Lock className="h-6 w-6" />
@@ -163,7 +180,19 @@ export function PinLockScreen() {
             {d}
           </button>
         ))}
-        <div />
+        {bioReady ? (
+          <button
+            type="button"
+            data-testid="biometric-unlock-btn"
+            onClick={() => void unlockWithBiometric()}
+            aria-label={t('pin.biometricUnlockAria')}
+            className="flex h-14 items-center justify-center rounded-2xl border-b-2 border-indigo-200 bg-indigo-50 text-indigo-700 shadow-sm ring-1 ring-indigo-200 active:translate-y-0.5 dark:border-indigo-900 dark:bg-indigo-950/70 dark:text-indigo-300 dark:ring-indigo-800"
+          >
+            <Fingerprint className="h-6 w-6" />
+          </button>
+        ) : (
+          <div />
+        )}
         <button
           type="button"
           onClick={() => void handleDigit('0')}

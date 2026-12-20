@@ -14,6 +14,8 @@ import { ShopAndQuestsScreen } from './components/shop/ShopAndQuestsScreen';
 import { useI18n } from './i18n/useI18n';
 import { useAppStore } from './store/useAppStore';
 import { createBackPressController } from './utils/backNavigation';
+import { consumePendingWidgetAction, type WidgetActionType } from './utils/nativeBridges';
+import { resolveIsDarkTheme } from './utils/themeResolver';
 import { useKeyboardOpen } from './utils/useKeyboardOpen';
 
 const Office3DStage = lazy(() =>
@@ -34,9 +36,59 @@ export function App() {
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const initApp = useAppStore((s) => s.initApp);
   const lockApp = useAppStore((s) => s.lockApp);
+  const themeMode = useAppStore((s) => s.settings.themeMode);
+  const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const { t } = useI18n();
   const { isKeyboardOpen } = useKeyboardOpen();
   const [officeHudContainer, setOfficeHudContainer] = useState<HTMLDivElement | null>(null);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isDark = resolveIsDarkTheme(themeMode, lightingMode, systemDark);
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [themeMode, lightingMode, systemDark]);
+
+  // Handle Android Home Widget 3-button quick actions
+  useEffect(() => {
+    if (!isReady || isLocked) return;
+    const dispatchAction = (action: WidgetActionType | string | null | undefined) => {
+      if (!action) return;
+      const st = useAppStore.getState();
+      if (action === 'quick_add') {
+        st.openQuickAdd();
+      } else if (action === 'scan_receipt') {
+        st.openQuickAdd(null, null, { autoScan: true });
+      } else if (action === 'voice_log') {
+        void st.setActiveTab('OFFICE').then(() => {
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent('mlc-voice-log-trigger'));
+          }, 220);
+        });
+      }
+    };
+
+    void consumePendingWidgetAction().then(dispatchAction);
+    const onWidgetEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ action?: string }>).detail;
+      dispatchAction(detail?.action);
+    };
+    window.addEventListener('mlc-widget-action', onWidgetEvent);
+    return () => window.removeEventListener('mlc-widget-action', onWidgetEvent);
+  }, [isReady, isLocked]);
 
   const hiddenAtRef = useRef<number | null>(null);
   const backControllerRef = useRef(createBackPressController(2000));
@@ -144,8 +196,8 @@ export function App() {
   const isOfficeKeyboardMode = activeTab === 'OFFICE' && isKeyboardOpen && !quickAddOpen;
 
   return (
-    <div className="flex h-full w-full justify-center sm:bg-slate-200/70">
-      <main className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60 sm:shadow-xl sm:ring-1 sm:ring-slate-300/60">
+    <div className="flex h-full w-full justify-center sm:bg-slate-200/70 dark:sm:bg-slate-950">
+      <main className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 sm:shadow-xl sm:ring-1 sm:ring-slate-300/60 dark:sm:ring-slate-800">
         {/* Full-bleed fixed 3D container: NEVER resizes when TopHud/BottomNav/keyboard animate */}
         <div className="absolute inset-0 z-0">
           <Suspense

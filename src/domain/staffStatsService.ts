@@ -72,6 +72,8 @@ interface StaffStatRow {
   handled_count: number;
   handled_volume: number;
   custom_accessory: string | null;
+  custom_name?: string | null;
+  custom_archetype?: string | null;
 }
 
 function parseAccessory(raw: string | null | undefined): StaffAccessory | null {
@@ -87,7 +89,7 @@ export class StaffStatsService {
 
   async listStaffStats(): Promise<StaffStatView[]> {
     const rows = await this.driver.query<StaffStatRow>(
-      'SELECT staff_id, handled_count, handled_volume, custom_accessory FROM staff_stats'
+      'SELECT staff_id, handled_count, handled_volume, custom_accessory, custom_name, custom_archetype FROM staff_stats'
     );
     const rowMap = new Map(rows.map((r) => [r.staff_id, r]));
 
@@ -102,10 +104,14 @@ export class StaffStatsService {
         : t('staff.default.quote');
       const defaultAccessory: StaffAccessory = profile.accessory ?? 'none';
       const customAccessory = parseAccessory(row?.custom_accessory);
+      const customName = row?.custom_name?.trim() || null;
+      const customArchetype = row?.custom_archetype?.trim() || null;
 
       return {
         staffId: profile.id,
-        name: profile.name,
+        name: customName ?? profile.name,
+        customName,
+        customArchetype,
         department: profile.department,
         roleTitle,
         quote,
@@ -116,6 +122,44 @@ export class StaffStatsService {
         effectiveAccessory: customAccessory ?? defaultAccessory,
       };
     });
+  }
+
+  async updateStaffProfile(
+    staffId: string,
+    patch: { customName?: string | null; customArchetype?: string | null }
+  ): Promise<StaffStatView> {
+    if (!STAFF_ROSTER.some((s) => s.id === staffId)) {
+      throw new Error(`Không tìm thấy nhân viên: ${staffId}`);
+    }
+    const cleanName =
+      patch.customName === undefined
+        ? undefined
+        : patch.customName?.trim().slice(0, 20) || null;
+    const cleanArch =
+      patch.customArchetype === undefined
+        ? undefined
+        : patch.customArchetype?.trim() || null;
+
+    const existing = await this.driver.query<StaffStatRow>(
+      'SELECT staff_id, handled_count, handled_volume, custom_accessory, custom_name, custom_archetype FROM staff_stats WHERE staff_id = ?',
+      [staffId]
+    );
+    const nextName = cleanName === undefined ? existing[0]?.custom_name ?? null : cleanName;
+    const nextArch = cleanArch === undefined ? existing[0]?.custom_archetype ?? null : cleanArch;
+
+    await this.driver.run(
+      `INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory, custom_name, custom_archetype)
+       VALUES (?, 0, 0, NULL, ?, ?)
+       ON CONFLICT(staff_id) DO UPDATE SET
+         custom_name = excluded.custom_name,
+         custom_archetype = excluded.custom_archetype`,
+      [staffId, nextName, nextArch]
+    );
+
+    const all = await this.listStaffStats();
+    const updated = all.find((s) => s.staffId === staffId);
+    if (!updated) throw new Error('Không thể đọc lại hồ sơ nhân viên');
+    return updated;
   }
 
   async recordHandledTransaction(staffId: string, amount: number): Promise<void> {

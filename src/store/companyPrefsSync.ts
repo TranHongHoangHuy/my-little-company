@@ -2,12 +2,12 @@ import { createAppDatabase } from '../db/database';
 import type { ISqliteDriver } from '../db/types';
 import type { CompanyProfile, GlobalAppPreferences } from '../domain/companyRegistry';
 import type { LedgerService } from '../domain/ledgerService';
-import type { GraphicsQuality } from '../domain/types';
+import type { GraphicsQuality, ThemeMode } from '../domain/types';
 import { isValidLanguageCode } from '../i18n';
 
 export async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<GlobalAppPreferences> {
   const rows = await driver.query<{ key: string; value: string }>(
-    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'graphics_quality', 'pin_hash', 'pin_salt', 'pin_length')"
+    "SELECT key, value FROM app_settings WHERE key IN ('language', 'sfx_enabled', 'bgm_enabled', 'battery_saver', 'graphics_quality', 'theme_mode', 'biometric_enabled', 'pin_hash', 'pin_salt', 'pin_length')"
   );
   const map = new Map(rows.map((r) => [r.key, r.value]));
   const rawLang = map.get('language');
@@ -19,6 +19,11 @@ export async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<Glob
       : batterySaver
         ? 'LOW'
         : 'BALANCED';
+  const rawTheme = map.get('theme_mode');
+  const themeMode: ThemeMode =
+    rawTheme === 'SYSTEM' || rawTheme === 'LIGHT' || rawTheme === 'DARK' || rawTheme === 'OFFICE_SYNC'
+      ? rawTheme
+      : 'LIGHT';
   const pinHash = map.get('pin_hash') ?? null;
   const pinSalt = map.get('pin_salt') ?? null;
   const rawPinLen = map.get('pin_length');
@@ -29,6 +34,8 @@ export async function readGlobalPrefsFromDb(driver: ISqliteDriver): Promise<Glob
     bgmEnabled: map.get('bgm_enabled') !== 'false',
     batterySaver: graphicsQuality === 'LOW',
     graphicsQuality,
+    themeMode,
+    biometricEnabled: map.get('biometric_enabled') === 'true',
     pinHash,
     pinSalt,
     pinLength: pinLength && Number.isFinite(pinLength) ? pinLength : null,
@@ -53,6 +60,12 @@ export async function applyGlobalPrefsToDb(
   } else if (typeof prefs.batterySaver === 'boolean') {
     entries.push(['battery_saver', prefs.batterySaver ? 'true' : 'false']);
     entries.push(['graphics_quality', prefs.batterySaver ? 'LOW' : 'BALANCED']);
+  }
+  if (prefs.themeMode) {
+    entries.push(['theme_mode', prefs.themeMode]);
+  }
+  if (typeof prefs.biometricEnabled === 'boolean') {
+    entries.push(['biometric_enabled', prefs.biometricEnabled ? 'true' : 'false']);
   }
 
   for (const [key, val] of entries) {

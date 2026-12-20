@@ -10,8 +10,10 @@ import type { CompanyProgressionService } from '../domain/companyProgressionServ
 import type { CompanyProfile } from '../domain/companyRegistry';
 import type { DebtService } from '../domain/debtService';
 import type { LedgerService, TransactionInput } from '../domain/ledgerService';
+import type { MerchantLearningService } from '../domain/merchantLearningService';
 import type { PinSecurityService } from '../domain/pinSecurityService';
 import type { QuestService } from '../domain/questService';
+import type { QuickTemplateInput, QuickTemplateService } from '../domain/quickTemplateService';
 import type { RecurringService } from '../domain/recurringService';
 import type { ReportService } from '../domain/reportService';
 import type { SavingGoalService } from '../domain/savingGoalService';
@@ -29,6 +31,7 @@ import type {
   AccountType,
   AccountWithBalance,
   AchievementView,
+  AnnualReport,
   Category,
   CategoryType,
   CeoReportCard,
@@ -40,13 +43,16 @@ import type {
   DebtType,
   DebtView,
   GraphicsQuality,
+  HistoryFilterState,
   LightingMode,
+  MerchantCategoryRule,
   MonthlyBudgetItem,
   MonthlyReport,
   MonthlyTrendPoint,
   OfficeJobEvent,
   OfficeModifiers,
   QuestItemView,
+  QuickTemplate,
   RecurringFrequency,
   RecurringTemplateView,
   RewardOutcome,
@@ -54,6 +60,7 @@ import type {
   ShopItemView,
   StaffAccessory,
   StaffStatView,
+  ThemeMode,
   TotalSummary,
   TransactionRecord,
 } from '../domain/types';
@@ -71,6 +78,8 @@ export interface AppStoreState {
   selectedMonthKey: string;
   historyAccountId: string | null;
   historySearchQuery: string;
+  historyFilter: HistoryFilterState;
+  quickTemplates: QuickTemplate[];
 
   accounts: AccountWithBalance[];
   allAccounts: AccountWithBalance[];
@@ -109,6 +118,7 @@ export interface AppStoreState {
 
   photoMode: boolean;
   quickAddOpen: boolean;
+  quickAddAutoScan: boolean;
   editingTransaction: TransactionRecord | null;
   quickAddPresetDate: string | null;
 
@@ -120,26 +130,45 @@ export interface AppStoreState {
   setReportsSubTab: (sub: ReportsSubTab) => void;
   openDebtsTab: () => Promise<void>;
   setSelectedMonth: (monthKey: string) => Promise<void>;
-  setHistoryFilter: (filter: { accountId?: string | null; searchQuery?: string }) => Promise<void>;
+  setHistoryFilter: (filter: Partial<HistoryFilterState>) => Promise<void>;
+  jumpToFilteredHistory: (filter: Partial<HistoryFilterState>, monthKey?: string) => Promise<void>;
   toggleHideBalance: () => Promise<void>;
   setBooleanSetting: (key: BooleanSettingKey, enabled: boolean) => Promise<void>;
   setGraphicsQuality: (quality: GraphicsQuality) => Promise<void>;
   setLightingMode: (mode: LightingMode) => Promise<void>;
   cycleLightingMode: () => Promise<LightingMode>;
+  setThemeMode: (mode: ThemeMode) => Promise<void>;
+  setBiometricEnabled: (enabled: boolean) => Promise<void>;
+  unlockWithBiometric: () => Promise<boolean>;
   setLanguage: (lang: LanguageCode) => Promise<void>;
   setCurrency: (currency: CurrencyCode) => Promise<void>;
   setPhotoMode: (enabled: boolean) => void;
   subscribeSimulationJobs: (listener: (job: OfficeJobEvent) => void) => () => void;
 
-  openQuickAdd: (tx?: TransactionRecord | null, presetDate?: string | null) => void;
+  openQuickAdd: (
+    tx?: TransactionRecord | null,
+    presetDate?: string | null,
+    options?: { autoScan?: boolean }
+  ) => void;
   closeQuickAdd: () => void;
   getNoteSuggestions: (categoryId: string, limit?: number) => Promise<string[]>;
+  loadQuickTemplates: () => Promise<QuickTemplate[]>;
+  saveQuickTemplate: (input: QuickTemplateInput) => Promise<QuickTemplate>;
+  deleteQuickTemplate: (id: string) => Promise<void>;
+  loadRecentTags: (limit?: number) => Promise<string[]>;
+  loadAnnualReport: (year: number) => Promise<AnnualReport>;
+  learnMerchantCategory: (merchant: string, categoryId: string) => Promise<MerchantCategoryRule | null>;
+  lookupLearnedMerchantCategory: (merchant: string) => Promise<MerchantCategoryRule | null>;
+  findReceiptsForAssistant: (query: string, limit?: number) => Promise<TransactionRecord[]>;
 
   saveTransaction: (input: TransactionInput, editId?: string) => Promise<TransactionRecord>;
+  saveSplitTransaction: (parts: TransactionInput[]) => Promise<TransactionRecord[]>;
   recordTransactionFromStaff: (
     input: TransactionInput,
     staffId: string
   ) => Promise<{ tx: TransactionRecord; job: OfficeJobEvent }>;
+  updateTransactionFromStaff: (id: string, input: TransactionInput) => Promise<TransactionRecord>;
+  deleteTransactionFromStaff: (id: string) => Promise<TransactionRecord | null>;
   buildStaffAssistantSnapshot: (
     question: string,
     options?: { lightOnly?: boolean }
@@ -233,6 +262,11 @@ export interface AppStoreState {
   claimQuest: (questKey: string) => Promise<RewardOutcome>;
   claimAchievement: (achievementId: string) => Promise<RewardOutcome>;
   setStaffAccessory: (staffId: string, accessory: StaffAccessory | null) => Promise<void>;
+  updateStaffProfile: (
+    staffId: string,
+    patch: { customName?: string | null; customArchetype?: string | null }
+  ) => Promise<void>;
+  boostStaffMoodWithCoins: (staffId: string, cost?: number) => Promise<boolean>;
   triggerDailyHuddle: () => Promise<RewardOutcome>;
 
   createDebt: (input: {
@@ -293,11 +327,23 @@ export interface ServiceContainer {
   achievements: AchievementService;
   staffStats: StaffStatsService;
   staffAssistantData: StaffAssistantDataService;
+  quickTemplates: QuickTemplateService;
+  merchantLearning: MerchantLearningService;
   backup: BackupService;
   pin: PinSecurityService;
   settings: SettingsService;
   bus: SimulationBus;
 }
+
+export const DEFAULT_HISTORY_FILTER: HistoryFilterState = {
+  scope: 'MONTH',
+  accountId: null,
+  categoryId: null,
+  txType: null,
+  tag: null,
+  hasReceiptOnly: false,
+  searchQuery: '',
+};
 
 export const DEFAULT_SETTINGS_STATE: AppSettingsState = {
   hideBalance: false,
@@ -306,6 +352,8 @@ export const DEFAULT_SETTINGS_STATE: AppSettingsState = {
   batterySaver: false,
   graphicsQuality: 'BALANCED',
   lightingMode: 'AUTO',
+  themeMode: 'LIGHT',
+  biometricEnabled: false,
   language: 'vi',
   currency: 'VND',
   lastAccountId: 'acc_cash',

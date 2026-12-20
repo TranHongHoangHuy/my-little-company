@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   Delete,
+  Mic,
   Minus,
   Plus,
+  Scissors,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import { captureVoiceText, languageToSpeechLocale } from '../../utils/nativeBridges';
+import { normalizeTags } from '../../domain/quickTemplateService';
 import {
   addDaysIso,
   formatNumberWithSep,
@@ -78,16 +84,25 @@ function buildMonthCalendarCells(monthKey: string): Array<string | null> {
 
 export function QuickAddSheet() {
   const isOpen = useAppStore((s) => s.quickAddOpen);
+  const quickAddAutoScan = useAppStore((s) => s.quickAddAutoScan);
   const editingTx = useAppStore((s) => s.editingTransaction);
   const presetDate = useAppStore((s) => s.quickAddPresetDate);
   const accounts = useAppStore((s) => s.accounts);
   const categories = useAppStore((s) => s.categories);
   const settings = useAppStore((s) => s.settings);
+  const quickTemplates = useAppStore((s) => s.quickTemplates);
   const closeQuickAdd = useAppStore((s) => s.closeQuickAdd);
   const saveTransaction = useAppStore((s) => s.saveTransaction);
+  const saveSplitTransaction = useAppStore((s) => s.saveSplitTransaction);
   const removeTransaction = useAppStore((s) => s.removeTransaction);
   const createCategory = useAppStore((s) => s.createCategory);
   const getNoteSuggestions = useAppStore((s) => s.getNoteSuggestions);
+  const loadQuickTemplates = useAppStore((s) => s.loadQuickTemplates);
+  const saveQuickTemplate = useAppStore((s) => s.saveQuickTemplate);
+  const deleteQuickTemplate = useAppStore((s) => s.deleteQuickTemplate);
+  const loadRecentTags = useAppStore((s) => s.loadRecentTags);
+  const learnMerchantCategory = useAppStore((s) => s.learnMerchantCategory);
+  const lookupLearnedMerchantCategory = useAppStore((s) => s.lookupLearnedMerchantCategory);
   const {
     t,
     language,
@@ -107,6 +122,14 @@ export function QuickAddSheet() {
   const [showMiniCalendar, setShowMiniCalendar] = useState(false);
   const [note, setNote] = useState<string>('');
   const [noteSuggestions, setNoteSuggestions] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState('');
+  const [recentTags, setRecentTags] = useState<string[]>([]);
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitRows, setSplitRows] = useState<Array<{ id: string; categoryId: string; amountText: string }>>([]);
+  const [scannedMerchant, setScannedMerchant] = useState<string | null>(null);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [listeningVoice, setListeningVoice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -140,6 +163,7 @@ export function QuickAddSheet() {
 
   const unsavedCameraUrisRef = useRef<Set<string>>(new Set());
   const scanAbortRef = useRef<AbortController | null>(null);
+  const autoScanFiredRef = useRef(false);
 
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'EXPENSE'),
@@ -178,7 +202,15 @@ export function QuickAddSheet() {
     setShowModelPicker(false);
     setCamPermGuide(null);
     setShowLightbox(false);
+    setTagDraft('');
+    setSplitEnabled(false);
+    setSplitRows([]);
+    setScannedMerchant(null);
+    setTemplateNotice(null);
+    setListeningVoice(false);
     unsavedCameraUrisRef.current.clear();
+    void loadQuickTemplates().catch(() => undefined);
+    void loadRecentTags(10).then(setRecentTags).catch(() => undefined);
 
     if (editingTx) {
       setTxType(editingTx.type);
@@ -197,6 +229,7 @@ export function QuickAddSheet() {
       );
       setTxDate(editingTx.txDate);
       setNote(editingTx.note);
+      setTags(editingTx.tags ?? []);
       setReceiptUri(editingTx.receiptUri ?? null);
       setReceiptSource(editingTx.receiptSource ?? null);
       setReceiptPreviewUrl(null);
@@ -217,6 +250,7 @@ export function QuickAddSheet() {
       setCategoryId(settings.lastExpenseCategoryId);
       setTxDate(presetDate ?? getTodayIsoDate());
       setNote('');
+      setTags([]);
       setReceiptUri(null);
       setReceiptSource(null);
       setReceiptPreviewUrl(null);
@@ -367,13 +401,26 @@ export function QuickAddSheet() {
       if (result.amount && result.amount > 0) {
         setCalcState(createInitialKeypadState(result.amount));
       }
-      if (result.categoryId) {
-        setCategoryId(result.categoryId);
-      } else {
-        const fallbackList =
-          result.type === 'INCOME' ? incomeCategories : expenseCategories;
-        if (!fallbackList.some((c) => c.id === categoryId)) {
-          setCategoryId(fallbackList[0]?.id ?? '');
+      const merchantHint = (result.note ?? '').split(/[·•-]/)[0]?.trim() || '';
+      setScannedMerchant(merchantHint.length >= 2 ? merchantHint : null);
+      let learnedApplied = false;
+      if (merchantHint.length >= 2) {
+        const learned = await lookupLearnedMerchantCategory(merchantHint).catch(() => null);
+        const validList = result.type === 'INCOME' ? incomeCategories : expenseCategories;
+        if (learned && validList.some((c) => c.id === learned.categoryId)) {
+          setCategoryId(learned.categoryId);
+          learnedApplied = true;
+        }
+      }
+      if (!learnedApplied) {
+        if (result.categoryId) {
+          setCategoryId(result.categoryId);
+        } else {
+          const fallbackList =
+            result.type === 'INCOME' ? incomeCategories : expenseCategories;
+          if (!fallbackList.some((c) => c.id === categoryId)) {
+            setCategoryId(fallbackList[0]?.id ?? '');
+          }
         }
       }
       if (result.txDate) {
@@ -387,7 +434,12 @@ export function QuickAddSheet() {
         const confLabel = t(
           `receipt.confidence.${result.confidence}` as TranslationKey
         );
-        if (result.switchedFromProvider) {
+        if (learnedApplied) {
+          setAiBanner({
+            tone: 'success',
+            text: t('receipt.learnedCategoryBanner'),
+          });
+        } else if (result.switchedFromProvider) {
           const fromLabel =
             result.switchedFromProvider === 'deepseek'
               ? t('ai.providerDeepSeek')
@@ -516,6 +568,18 @@ export function QuickAddSheet() {
     await applyCapturedReceipt(res);
   };
 
+  useEffect(() => {
+    if (!isOpen) {
+      autoScanFiredRef.current = false;
+      return;
+    }
+    if (quickAddAutoScan && !editingTx && !autoScanFiredRef.current) {
+      autoScanFiredRef.current = true;
+      void handleCaptureCamera();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, quickAddAutoScan, editingTx]);
+
   const handlePickGallery = async () => {
     const res = await pickReceiptFromGallery().catch(() => ({
       cancelled: true as const,
@@ -597,20 +661,57 @@ export function QuickAddSheet() {
       unsavedCameraUrisRef.current.delete(savedNewCameraUri);
     }
     try {
-      await saveTransaction(
-        {
-          type: txType,
-          amount: finalAmount,
-          categoryId: txType === 'TRANSFER' ? null : categoryId,
-          accountId,
-          toAccountId: txType === 'TRANSFER' ? toAccountId : null,
-          txDate,
-          note,
-          receiptUri,
-          receiptSource,
-        },
-        editingTx?.id
-      );
+      if (splitEnabled && !editingTx && txType !== 'TRANSFER') {
+        const validParts = splitRows
+          .map((r) => ({
+            categoryId: r.categoryId,
+            amount: Number(r.amountText.replace(/\D/g, '')),
+          }))
+          .filter((r) => r.categoryId && r.amount > 0);
+        if (validParts.length < 2) {
+          setErrorMsg(t('quickAdd.splitNeedTwo'));
+          setSubmitting(false);
+          return;
+        }
+        const sumParts = validParts.reduce((s, r) => s + r.amount, 0);
+        if (sumParts !== finalAmount) {
+          setErrorMsg(t('quickAdd.splitMismatch'));
+          setSubmitting(false);
+          return;
+        }
+        await saveSplitTransaction(
+          validParts.map((part) => ({
+            type: txType,
+            amount: part.amount,
+            categoryId: part.categoryId,
+            accountId,
+            txDate,
+            note,
+            tags,
+            receiptUri,
+            receiptSource,
+          }))
+        );
+      } else {
+        await saveTransaction(
+          {
+            type: txType,
+            amount: finalAmount,
+            categoryId: txType === 'TRANSFER' ? null : categoryId,
+            accountId,
+            toAccountId: txType === 'TRANSFER' ? toAccountId : null,
+            txDate,
+            note,
+            tags,
+            receiptUri,
+            receiptSource,
+          },
+          editingTx?.id
+        );
+        if (scannedMerchant && txType !== 'TRANSFER' && categoryId) {
+          void learnMerchantCategory(scannedMerchant, categoryId).catch(() => undefined);
+        }
+      }
       for (const uri of unsavedCameraUrisRef.current) {
         if (uri !== receiptUri) {
           void deleteReceiptFile(uri, 'CAMERA').catch(() => undefined);
@@ -666,16 +767,16 @@ export function QuickAddSheet() {
         type="button"
         aria-label={t('app.close')}
         onClick={handleCloseSheet}
-        className="absolute inset-0 bg-slate-900/45 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-slate-900/55"
       />
 
       {/* Ergonomic 3-Tier Bottom Sheet (Fixed Top + Scrollable Middle + Fixed 4x4 Numpad) */}
       <div
-        className="relative z-10 flex h-[90vh] max-h-[90vh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl"
+        className="relative z-10 flex h-[90vh] max-h-[90vh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl dark:bg-slate-900"
         style={{ paddingBottom: 'calc(var(--mlc-ime-bottom, 0px) + var(--sab) + 8px)' }}
       >
         {/* TIER 1 — FIXED HEADER & AMOUNT DISPLAY */}
-        <div className="shrink-0 border-b border-slate-100 bg-white px-4 pb-2.5 pt-3">
+        <div className="shrink-0 border-b border-slate-100 bg-white px-4 pb-2.5 pt-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div className="flex flex-1 gap-1 rounded-2xl bg-slate-100 p-1">
               {(
@@ -768,6 +869,76 @@ export function QuickAddSheet() {
 
         {/* TIER 2 — INDEPENDENTLY SCROLLABLE MIDDLE OPTIONS */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
+          {/* Quick Templates Strip */}
+          {!editingTx && (quickTemplates.length > 0 || effectiveAmount > 0) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {quickTemplates.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="flex shrink-0 items-center rounded-full bg-amber-50 pl-2.5 pr-1 py-1 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:ring-amber-800"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTxType(tpl.type);
+                      setCalcState(createInitialKeypadState(tpl.amount));
+                      setAccountId(tpl.accountId);
+                      if (tpl.toAccountId) setToAccountId(tpl.toAccountId);
+                      if (tpl.categoryId) setCategoryId(tpl.categoryId);
+                      setNote(tpl.note);
+                      setTags(tpl.tags);
+                      setTemplateNotice(tpl.title);
+                    }}
+                    className="whitespace-nowrap pr-1"
+                  >
+                    {tpl.title} • {formatNumberWithSep(tpl.amount, currencySpec.thousandSep)}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('app.close')}
+                    onClick={() => void deleteQuickTemplate(tpl.id)}
+                    className="rounded-full p-0.5 text-amber-600 hover:bg-amber-200/60"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+              {effectiveAmount > 0 && (
+                <button
+                  type="button"
+                  data-testid="save-quick-template-btn"
+                  onClick={async () => {
+                    const fallbackCat = activeCategories.find((c) => c.id === categoryId);
+                    const title = (
+                      note.trim() ||
+                      (fallbackCat ? localizeCategoryName(fallbackCat.id, fallbackCat.name) : t('quickAdd.templateDefault'))
+                    ).slice(0, 24);
+                    await saveQuickTemplate({
+                      title,
+                      type: txType,
+                      amount: effectiveAmount,
+                      categoryId: txType === 'TRANSFER' ? null : categoryId,
+                      accountId,
+                      toAccountId: txType === 'TRANSFER' ? toAccountId : null,
+                      note,
+                      tags,
+                    });
+                    setTemplateNotice(t('quickAdd.templateSaved'));
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 active:scale-95 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
+                >
+                  <BookmarkPlus className="h-3 w-3 text-amber-500" />
+                  <span>{t('quickAdd.saveTemplateBtn')}</span>
+                </button>
+              )}
+              {templateNotice && (
+                <span className="shrink-0 text-[10px] font-semibold text-emerald-600">
+                  {templateNotice}
+                </span>
+              )}
+            </div>
+          )}
+
           <ReceiptScanPanel
             aiConfig={aiConfig}
             setAiConfig={setAiConfig}
@@ -1032,15 +1203,200 @@ export function QuickAddSheet() {
                 </button>
               </div>
 
+              <div className="col-span-7 flex items-center gap-1 rounded-2xl bg-slate-50 pr-1.5 ring-1 ring-slate-200 focus-within:ring-2 focus-within:ring-transfer dark:bg-slate-800 dark:ring-slate-700">
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={t('quickAdd.notePlaceholder')}
+                  maxLength={120}
+                  className="min-w-0 flex-1 bg-transparent px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={listeningVoice}
+                  aria-label={t('voice.tapToSpeak')}
+                  onClick={async () => {
+                    setListeningVoice(true);
+                    try {
+                      const spoken = await captureVoiceText({
+                        locale: languageToSpeechLocale(language),
+                        prompt: t('voice.notePrompt'),
+                      });
+                      if (spoken) setNote((prev) => (prev ? `${prev} ${spoken}` : spoken));
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : String(err ?? '');
+                      setErrorMsg(
+                        msg.includes('PERMISSION_DENIED')
+                          ? t('voice.permDenied')
+                          : t('voice.unavailable')
+                      );
+                    } finally {
+                      setListeningVoice(false);
+                    }
+                  }}
+                  className={`rounded-xl p-1.5 transition active:scale-95 ${
+                    listeningVoice
+                      ? 'bg-rose-500 text-white'
+                      : 'text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* #Tags Compact Row */}
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              <Tag className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              {tags.map((tg) => (
+                <span
+                  key={tg}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200"
+                >
+                  #{tg}
+                  <button
+                    type="button"
+                    onClick={() => setTags((prev) => prev.filter((x) => x !== tg))}
+                    className="text-amber-700 dark:text-amber-300"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </span>
+              ))}
               <input
                 type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={t('quickAdd.notePlaceholder')}
-                maxLength={120}
-                className="col-span-7 rounded-2xl bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-transfer"
+                value={tagDraft}
+                onChange={(e) => setTagDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    setTags((prev) => normalizeTags([...prev, tagDraft]));
+                    setTagDraft('');
+                  }
+                }}
+                onBlur={() => {
+                  if (tagDraft.trim()) {
+                    setTags((prev) => normalizeTags([...prev, tagDraft]));
+                    setTagDraft('');
+                  }
+                }}
+                placeholder={t('quickAdd.tagPlaceholder')}
+                className="min-w-[84px] flex-1 rounded-full bg-slate-50 px-2.5 py-0.5 text-[11px] text-slate-800 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
               />
+              {!editingTx && txType !== 'TRANSFER' && (
+                <button
+                  type="button"
+                  data-testid="toggle-split-btn"
+                  onClick={() => {
+                    const next = !splitEnabled;
+                    setSplitEnabled(next);
+                    if (next && splitRows.length === 0) {
+                      const secondCat = activeCategories.find((c) => c.id !== categoryId)?.id ?? categoryId;
+                      setSplitRows([
+                        { id: 'sp1', categoryId, amountText: effectiveAmount > 0 ? String(Math.floor(effectiveAmount / 2)) : '' },
+                        { id: 'sp2', categoryId: secondCat, amountText: effectiveAmount > 0 ? String(effectiveAmount - Math.floor(effectiveAmount / 2)) : '' },
+                      ]);
+                    }
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold transition ${
+                    splitEnabled
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800'
+                  }`}
+                >
+                  <Scissors className="h-3 w-3" />
+                  <span>{t('quickAdd.splitToggle')}</span>
+                </button>
+              )}
             </div>
+            {recentTags.length > 0 && (
+              <div className="mt-1 flex gap-1 overflow-x-auto pb-0.5">
+                {recentTags
+                  .filter((tg) => !tags.includes(tg))
+                  .slice(0, 6)
+                  .map((tg) => (
+                    <button
+                      key={tg}
+                      type="button"
+                      onClick={() => setTags((prev) => normalizeTags([...prev, tg]))}
+                      className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      +{tg}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {/* Split Transaction Rows */}
+            {splitEnabled && !editingTx && txType !== 'TRANSFER' && (
+              <div className="mt-2 space-y-1.5 rounded-2xl bg-indigo-50/70 p-2.5 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:ring-indigo-800">
+                <div className="flex items-center justify-between text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                  <span>{t('quickAdd.splitTitle')}</span>
+                  <span>
+                    {t('quickAdd.splitRemaining')}:{' '}
+                    {formatMoney(
+                      effectiveAmount -
+                        splitRows.reduce((sum, r) => sum + Number(r.amountText.replace(/\D/g, '') || 0), 0)
+                    )}
+                  </span>
+                </div>
+                {splitRows.map((row, idx) => (
+                  <div key={row.id} className="flex items-center gap-1.5">
+                    <select
+                      value={row.categoryId}
+                      onChange={(e) =>
+                        setSplitRows((prev) =>
+                          prev.map((r) => (r.id === row.id ? { ...r, categoryId: e.target.value } : r))
+                        )
+                      }
+                      className="min-w-0 flex-1 rounded-xl bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-800 ring-1 ring-indigo-200 dark:bg-slate-900 dark:text-slate-100 dark:ring-indigo-800"
+                    >
+                      {activeCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {localizeCategoryName(c.id, c.name)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={row.amountText}
+                      onChange={(e) =>
+                        setSplitRows((prev) =>
+                          prev.map((r) =>
+                            r.id === row.id ? { ...r, amountText: e.target.value.replace(/\D/g, '') } : r
+                          )
+                        )
+                      }
+                      placeholder="0"
+                      className="w-24 rounded-xl bg-white px-2 py-1.5 text-right text-[11px] font-bold text-slate-900 ring-1 ring-indigo-200 dark:bg-slate-900 dark:text-slate-100 dark:ring-indigo-800"
+                    />
+                    {splitRows.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setSplitRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg p-1 text-rose-500"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitRows((prev) => [
+                      ...prev,
+                      { id: `sp_${Date.now()}`, categoryId: activeCategories[0]?.id ?? categoryId, amountText: '' },
+                    ])
+                  }
+                  className="text-[11px] font-bold text-indigo-700 underline dark:text-indigo-300"
+                >
+                  + {t('quickAdd.splitAddRow')}
+                </button>
+              </div>
+            )}
 
             {showMiniCalendar && (
               <div className="mt-2 rounded-2xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
@@ -1132,7 +1488,7 @@ export function QuickAddSheet() {
         </div>
 
         {/* TIER 3 — FIXED LARGE 4x4 ERGONOMIC KEYPAD AT BOTTOM */}
-        <div className="shrink-0 border-t border-slate-200 bg-slate-100/95 px-3 pt-2.5">
+        <div className="shrink-0 border-t border-slate-200 bg-slate-100/95 px-3 pt-2.5 dark:border-slate-800 dark:bg-slate-950">
           <div className="grid grid-cols-4 gap-2">
             {/* Row 1: 1 | 2 | 3 | Backspace */}
             {['1', '2', '3'].map((d) => (

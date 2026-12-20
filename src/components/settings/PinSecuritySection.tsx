@@ -1,24 +1,44 @@
-import { KeyRound, Shield, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Fingerprint, KeyRound, Shield, X } from 'lucide-react';
 import { useI18n } from '../../i18n/useI18n';
+import { isBiometricAvailable } from '../../utils/nativeBridges';
 
 export type PinModalMode = 'SETUP' | 'CHANGE' | 'DISABLE' | null;
 
 interface PinSecurityCardProps {
   pinEnabled: boolean;
+  biometricEnabled?: boolean;
+  onToggleBiometric?: (enabled: boolean) => void;
   onOpenPinModal: (mode: 'SETUP' | 'CHANGE' | 'DISABLE') => void;
 }
 
-export function PinSecurityCard({ pinEnabled, onOpenPinModal }: PinSecurityCardProps) {
+export function PinSecurityCard({
+  pinEnabled,
+  biometricEnabled = false,
+  onToggleBiometric,
+  onOpenPinModal,
+}: PinSecurityCardProps) {
   const { t } = useI18n();
+  const [bioAvailable, setBioAvailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void isBiometricAvailable().then((avail) => {
+      if (active) setBioAvailable(avail);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
-    <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
+    <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80 dark:bg-slate-900 dark:ring-slate-800">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Shield className="h-4 w-4 text-transfer" />
           <div>
-            <h3 className="text-sm font-bold text-slate-900">{t('settings.pinTitle')}</h3>
-            <p className="text-[11px] text-slate-500">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t('settings.pinTitle')}</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {pinEnabled ? t('settings.pinEnabledDesc') : t('settings.pinDisabledDesc')}
             </p>
           </div>
@@ -29,14 +49,14 @@ export function PinSecurityCard({ pinEnabled, onOpenPinModal }: PinSecurityCardP
             <button
               type="button"
               onClick={() => onOpenPinModal('CHANGE')}
-              className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 ring-1 ring-slate-200"
+              className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-800 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
             >
               {t('settings.changePin')}
             </button>
             <button
               type="button"
               onClick={() => onOpenPinModal('DISABLE')}
-              className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-expense ring-1 ring-rose-200"
+              className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-expense ring-1 ring-rose-200 dark:bg-rose-950/50 dark:ring-rose-800"
             >
               {t('settings.disablePin')}
             </button>
@@ -52,6 +72,30 @@ export function PinSecurityCard({ pinEnabled, onOpenPinModal }: PinSecurityCardP
           </button>
         )}
       </div>
+
+      {pinEnabled && bioAvailable && onToggleBiometric && (
+        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            <Fingerprint className="h-4 w-4 text-indigo-500" />
+            <span>{t('settings.biometricToggle')}</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={biometricEnabled}
+            onClick={() => onToggleBiometric(!biometricEnabled)}
+            className={`relative h-6 w-11 rounded-full transition ${
+              biometricEnabled ? 'bg-income' : 'bg-slate-200 dark:bg-slate-700'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-all ${
+                biometricEnabled ? 'left-5' : 'left-0.5'
+              }`}
+            />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

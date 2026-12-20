@@ -13,7 +13,9 @@ import { createPortal } from 'react-dom';
 import {
   Camera,
   EyeOff,
+  Mic,
   Moon,
+  Receipt,
   RotateCcw,
   Send,
   Sparkles,
@@ -29,11 +31,12 @@ import {
   buildInstantDismissalReply,
   classifyMessageRouting,
   getOrRollStaffMood,
+  parseExpandedStaffCommand,
   shouldAllowPlayfulRefusal,
   type StaffChatTurn,
 } from '../../domain/staffAssistantAiService';
 import { suggestInvestigationRooms } from '../../domain/staffAssistantDataService';
-import type { OfficeJobEvent, StaffAccessory } from '../../domain/types';
+import type { OfficeJobEvent, StaffAccessory, TransactionRecord } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
@@ -44,10 +47,17 @@ import {
   type VisitorAgent,
 } from '../../simulation/officeWorld';
 import { useAppStore } from '../../store/useAppStore';
+import { captureVoiceText, languageToSpeechLocale } from '../../utils/nativeBridges';
 import { getProviderApiKey, loadGeminiAiConfig } from '../../utils/receiptMedia';
+import { appendStaffChatEntry } from '../../utils/staffChatHistory';
 import { useKeyboardOpen } from '../../utils/useKeyboardOpen';
+import { ReceiptLightboxModal } from '../receipt/ReceiptLightboxModal';
 import { ChibiCharacterMesh } from './ChibiCharacterMesh';
-import { IsometricCameraRig, type CameraTargetState } from './IsometricCameraRig';
+import {
+  IsometricCameraRig,
+  startCameraGlide,
+  type CameraTargetState,
+} from './IsometricCameraRig';
 import {
   getLightingModeLabel,
   GRAPHICS_QUALITY_PRESETS,
@@ -300,6 +310,7 @@ interface SceneControllerProps {
   onContextRestored: () => void;
   cameraTargetRef: React.MutableRefObject<CameraTargetState>;
   lastCameraInteractionMsRef: React.MutableRefObject<number>;
+  cameraAnimUntilMsRef: React.MutableRefObject<number>;
   wakePacerRef: React.MutableRefObject<(() => void) | null>;
   overlayElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
   overlayScreenPosRef: React.MutableRefObject<Map<string, { x: number; y: number }>>;
@@ -323,6 +334,7 @@ function SceneController({
   onContextRestored,
   cameraTargetRef,
   lastCameraInteractionMsRef,
+  cameraAnimUntilMsRef,
   wakePacerRef,
   overlayElRefs,
   overlayScreenPosRef,
@@ -426,7 +438,8 @@ function SceneController({
     const scheduleNext = () => {
       if (cancelled) return;
       const now = performance.now();
-      const interacting = now - lastCameraInteractionMsRef.current < 450;
+      const interacting =
+        now - lastCameraInteractionMsRef.current < 450 || now < cameraAnimUntilMsRef.current;
       if (interacting) {
         rafId = window.requestAnimationFrame(runFrame);
         return;
@@ -489,6 +502,7 @@ function SceneController({
     world,
     invalidate,
     lastCameraInteractionMsRef,
+    cameraAnimUntilMsRef,
     wakePacerRef,
   ]);
 
@@ -727,6 +741,7 @@ export const Office3DStage = memo(function Office3DStage({
   const totalSummary = useAppStore((s) => s.totalSummary);
   const companyLevel = useAppStore((s) => s.companyState?.level ?? 1);
   const companyLevelTitle = useAppStore((s) => s.companyState?.levelTitle ?? 'Small Office');
+  const companyCoins = useAppStore((s) => s.companyState?.coins ?? 0);
   const lastHuddleDate = useAppStore((s) => s.companyState?.lastHuddleDate ?? null);
   const officeModifiers = useAppStore((s) => s.officeModifiers);
   const savingGoals = useAppStore((s) => s.savingGoals);
@@ -737,8 +752,13 @@ export const Office3DStage = memo(function Office3DStage({
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setShopSubTab = useAppStore((s) => s.setShopSubTab);
   const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
+  const updateStaffProfile = useAppStore((s) => s.updateStaffProfile);
+  const boostStaffMoodWithCoins = useAppStore((s) => s.boostStaffMoodWithCoins);
   const buildStaffAssistantSnapshot = useAppStore((s) => s.buildStaffAssistantSnapshot);
   const recordTransactionFromStaff = useAppStore((s) => s.recordTransactionFromStaff);
+  const updateTransactionFromStaff = useAppStore((s) => s.updateTransactionFromStaff);
+  const deleteTransactionFromStaff = useAppStore((s) => s.deleteTransactionFromStaff);
+  const findReceiptsForAssistant = useAppStore((s) => s.findReceiptsForAssistant);
   const removeTransaction = useAppStore((s) => s.removeTransaction);
   const triggerDailyHuddle = useAppStore((s) => s.triggerDailyHuddle);
   const photoMode = useAppStore((s) => s.photoMode);
@@ -749,8 +769,9 @@ export const Office3DStage = memo(function Office3DStage({
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
-  const { t, localizeLevelTitle, formatMoney } = useI18n();
-  const { keyboardOffsetPx } = useKeyboardOpen();
+  const { t, language, localizeLevelTitle, formatMoney } = useI18n();
+  const { isKeyboardOpen: localKeyboardOpen, keyboardOffsetPx } = useKeyboardOpen();
+  const effectiveKeyboardOpen = parentKeyboardOpen || localKeyboardOpen;
 
   const [stageToast, setStageToast] = useState<string | null>(null);
   const stageToastTimerRef = useRef<number | null>(null);
@@ -758,6 +779,11 @@ export const Office3DStage = memo(function Office3DStage({
   const txToastTimerRef = useRef<number | null>(null);
   const [inquiryUiState, setInquiryUiState] = useState<InquiryUiState | null>(null);
   const [followUpDraft, setFollowUpDraft] = useState('');
+  const [followUpListening, setFollowUpListening] = useState(false);
+  const [moodRev, setMoodRev] = useState(0);
+  const [matchedReceiptTx, setMatchedReceiptTx] = useState<TransactionRecord | null>(null);
+  const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionRecord | null>(null);
+  const lastRecordedTxRef = useRef<TransactionRecord | null>(null);
   const chatHistoriesRef = useRef<Map<string, StaffChatTurn[]>>(new Map());
   const refusedLastTurnRef = useRef<Map<string, boolean>>(new Map());
   const activeInquirySeqRef = useRef(0);
@@ -777,6 +803,7 @@ export const Office3DStage = memo(function Office3DStage({
     zoom: initialPreset.zoom,
   });
   const lastCameraInteractionMsRef = useRef(0);
+  const cameraAnimUntilMsRef = useRef(0);
   const wakePacerRef = useRef<(() => void) | null>(null);
   const prevTierRef = useRef<OfficeExpansionTier>(world.layout.tier);
   const prevCompletedGoalsRef = useRef<Set<string> | null>(null);
@@ -825,7 +852,8 @@ export const Office3DStage = memo(function Office3DStage({
 
   const selectedStaffMood = useMemo(
     () => (selectedStaffId ? getOrRollStaffMood(selectedStaffId) : 'NORMAL'),
-    [selectedStaffId]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedStaffId, moodRev]
   );
 
   useEffect(() => {
@@ -917,6 +945,12 @@ export const Office3DStage = memo(function Office3DStage({
     pointersRef.current.set(e.pointerId, nextPt);
 
     if (pointersRef.current.size === 1) {
+      if (cameraTargetRef.current.glide) {
+        cameraTargetRef.current.x = cameraTargetRef.current.renderX ?? cameraTargetRef.current.x;
+        cameraTargetRef.current.z = cameraTargetRef.current.renderZ ?? cameraTargetRef.current.z;
+        cameraTargetRef.current.glide = null;
+        cameraAnimUntilMsRef.current = 0;
+      }
       lastCameraInteractionMsRef.current = performance.now();
       wakePacerRef.current?.();
       const dx = nextPt.x - prev.x;
@@ -929,6 +963,12 @@ export const Office3DStage = memo(function Office3DStage({
       cameraTargetRef.current.x = Math.min(panBounds.panMaxX, Math.max(-panBounds.panMaxX, nextX));
       cameraTargetRef.current.z = Math.min(panBounds.panMaxZ, Math.max(-panBounds.panMaxZ, nextZ));
     } else if (pointersRef.current.size === 2 && pinchDistRef.current !== null) {
+      if (cameraTargetRef.current.glide) {
+        cameraTargetRef.current.x = cameraTargetRef.current.renderX ?? cameraTargetRef.current.x;
+        cameraTargetRef.current.z = cameraTargetRef.current.renderZ ?? cameraTargetRef.current.z;
+        cameraTargetRef.current.glide = null;
+        cameraAnimUntilMsRef.current = 0;
+      }
       lastCameraInteractionMsRef.current = performance.now();
       wakePacerRef.current?.();
       pointerTravelRef.current += 20;
@@ -956,15 +996,20 @@ export const Office3DStage = memo(function Office3DStage({
       if (!agent) return;
       const panBounds = getCameraPresetForTier(world.layout.tier);
       const liftOffset = liftMode === 'tall' ? 1.55 : liftMode === 'compact' ? 0.95 : 0.45;
-      cameraTargetRef.current.x = Math.min(
+      const targetX = Math.min(
         panBounds.panMaxX,
         Math.max(-panBounds.panMaxX, agent.x + liftOffset)
       );
-      cameraTargetRef.current.z = Math.min(
+      const targetZ = Math.min(
         panBounds.panMaxZ,
         Math.max(-panBounds.panMaxZ, agent.z + liftOffset)
       );
-      lastCameraInteractionMsRef.current = performance.now();
+      const now = performance.now();
+      const durationMs = startCameraGlide(cameraTargetRef.current, targetX, targetZ, now);
+      lastCameraInteractionMsRef.current = now;
+      if (durationMs > 0) {
+        cameraAnimUntilMsRef.current = Math.max(cameraAnimUntilMsRef.current, now + durationMs + 60);
+      }
       wakePacerRef.current?.();
     },
     [world]
@@ -1029,7 +1074,8 @@ export const Office3DStage = memo(function Office3DStage({
       const currency = storeState.settings.currency;
       const mood = getOrRollStaffMood(staffId);
       const profile = STAFF_ROSTER.find((p) => p.id === staffId);
-      const staffName = profile?.name ?? staffId;
+      const statView = storeState.staffStats.find((s) => s.staffId === staffId);
+      const staffName = statView?.name ?? profile?.name ?? staffId;
       const department = profile?.department ?? 'ACCOUNTING';
 
       const route = classifyMessageRouting(question);
@@ -1047,6 +1093,7 @@ export const Office3DStage = memo(function Office3DStage({
       const seq = (activeInquirySeqRef.current += 1);
       lastCameraInteractionMsRef.current = performance.now();
       wakePacerRef.current?.();
+      setMatchedReceiptTx(null);
       if (route === 'QUICK_CHAT') {
         world.startAgentThinkingInPlace(staffId);
       } else {
@@ -1067,6 +1114,89 @@ export const Office3DStage = memo(function Office3DStage({
           question,
           route === 'QUICK_CHAT' ? { lightOnly: true } : undefined
         );
+        if (activeInquirySeqRef.current !== seq) return;
+
+        // Layer 1.5: Expanded local actions (transfer, edit last, delete last, receipt lookup)
+        const expanded = parseExpandedStaffCommand(question, snapshot);
+        if (expanded) {
+          let bubbles: string[] = [];
+          const pendingJobs: OfficeJobEvent[] = [];
+          if (expanded.kind === 'TRANSFER' && expanded.transfer) {
+            const { tx, job } = await recordTransactionFromStaff(expanded.transfer, staffId);
+            lastRecordedTxRef.current = tx;
+            pendingJobs.push(job);
+            showTxUndoToast({
+              txIds: [tx.id],
+              label: t('staff.ask.txRecordedToast')
+                .replace('{amount}', formatMoney(tx.amount, { hidden: false }))
+                .replace('{category}', t('history.transferLabel')),
+            });
+            bubbles = [t('staff.action.transferDone', { amount: formatMoney(tx.amount, { hidden: false }) })];
+          } else if (expanded.kind === 'EDIT_LAST' && expanded.editPatch?.amount) {
+            const newest =
+              lastRecordedTxRef.current ??
+              storeState.historyGroups[0]?.items[0] ??
+              null;
+            if (newest) {
+              const updated = await updateTransactionFromStaff(newest.id, {
+                type: newest.type,
+                amount: expanded.editPatch.amount,
+                categoryId: newest.categoryId,
+                accountId: newest.accountId,
+                toAccountId: newest.toAccountId,
+                txDate: newest.txDate,
+                note: newest.note,
+                tags: newest.tags,
+                receiptUri: newest.receiptUri,
+                receiptSource: newest.receiptSource,
+              });
+              lastRecordedTxRef.current = updated;
+              bubbles = [t('staff.action.editDone', { amount: formatMoney(updated.amount, { hidden: false }) })];
+            } else {
+              bubbles = [t('staff.action.noRecentTx')];
+            }
+          } else if (expanded.kind === 'DELETE_LAST') {
+            const newest =
+              lastRecordedTxRef.current ??
+              storeState.historyGroups[0]?.items[0] ??
+              null;
+            if (newest) {
+              await deleteTransactionFromStaff(newest.id);
+              lastRecordedTxRef.current = null;
+              bubbles = [t('staff.action.deleteDone')];
+            } else {
+              bubbles = [t('staff.action.noRecentTx')];
+            }
+          } else if (expanded.kind === 'RECEIPT_SEARCH') {
+            const matches = await findReceiptsForAssistant(expanded.receiptQuery ?? '', 3);
+            if (matches.length > 0) {
+              setMatchedReceiptTx(matches[0]);
+              bubbles = [t('staff.action.receiptFound', { count: matches.length })];
+            } else {
+              bubbles = [t('staff.action.receiptNotFound')];
+            }
+          }
+          if (bubbles.length > 0) {
+            appendStaffChatEntry(storeState.activeCompanyId, staffId, {
+              role: 'BOSS',
+              text: question,
+            });
+            appendStaffChatEntry(storeState.activeCompanyId, staffId, {
+              role: 'STAFF',
+              text: bubbles.join(' '),
+            });
+            world.deliverAgentReport(staffId, {
+              bubbles,
+              followUp: t('staff.ask.followUpPlaceholder'),
+              dismissAfter: false,
+              refused: false,
+              pendingJobs,
+              immediate: route === 'QUICK_CHAT',
+            });
+            return;
+          }
+        }
+
         const aiConfig = loadGeminiAiConfig();
         const history = chatHistoriesRef.current.get(staffId) ?? [];
 
@@ -1088,6 +1218,14 @@ export const Office3DStage = memo(function Office3DStage({
         if (activeInquirySeqRef.current !== seq) return;
 
         refusedLastTurnRef.current.set(staffId, reply.refused);
+        appendStaffChatEntry(storeState.activeCompanyId, staffId, {
+          role: 'BOSS',
+          text: question,
+        });
+        appendStaffChatEntry(storeState.activeCompanyId, staffId, {
+          role: 'STAFF',
+          text: reply.bubbles.join(' '),
+        });
         chatHistoriesRef.current.set(
           staffId,
           [
@@ -1160,7 +1298,17 @@ export const Office3DStage = memo(function Office3DStage({
         });
       }
     },
-    [world, buildStaffAssistantSnapshot, recordTransactionFromStaff, showTxUndoToast, t, formatMoney]
+    [
+      world,
+      buildStaffAssistantSnapshot,
+      recordTransactionFromStaff,
+      updateTransactionFromStaff,
+      deleteTransactionFromStaff,
+      findReceiptsForAssistant,
+      showTxUndoToast,
+      t,
+      formatMoney,
+    ]
   );
 
   const handleDismissFollowUp = useCallback(() => {
@@ -1175,6 +1323,36 @@ export const Office3DStage = memo(function Office3DStage({
     world.dismissAgentFromBoss(inquiryUiState.staffId, instant.bubbles[0]);
     setFollowUpDraft('');
   }, [inquiryUiState, world]);
+
+  useEffect(() => {
+    const onVoiceLog = () => {
+      const storeState = useAppStore.getState();
+      const targetStaff =
+        storeState.staffStats.find((s) => s.staffId === 'staff_minh') ??
+        storeState.staffStats[0];
+      if (!targetStaff) return;
+      void captureVoiceText({
+        locale: languageToSpeechLocale(storeState.settings.language),
+        prompt: t('voice.staffPrompt'),
+      })
+        .then((spoken) => {
+          if (spoken.trim()) {
+            void handleAskStaff(targetStaff.staffId, spoken.trim());
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          showStageToast(
+            msg.includes('PERMISSION_DENIED') ? t('voice.permDenied') : t('voice.unavailable'),
+            3000
+          );
+        });
+    };
+    window.addEventListener('mlc-voice-log-trigger', onVoiceLog);
+    return () => {
+      window.removeEventListener('mlc-voice-log-trigger', onVoiceLog);
+    };
+  }, [handleAskStaff, t]);
 
   const handleUndoRecordedTx = useCallback(async () => {
     if (!txToast) return;
@@ -1325,7 +1503,7 @@ export const Office3DStage = memo(function Office3DStage({
           <SceneController
             world={world}
             paused={paused}
-            isKeyboardOpen={parentKeyboardOpen || keyboardOffsetPx > 0}
+            isKeyboardOpen={effectiveKeyboardOpen || keyboardOffsetPx > 0}
             batterySaver={batterySaver}
             qualitySpec={qualitySpec}
             dynamicShadows={appliedShadowMode}
@@ -1338,6 +1516,7 @@ export const Office3DStage = memo(function Office3DStage({
             onContextRestored={handleContextRestored}
             cameraTargetRef={cameraTargetRef}
             lastCameraInteractionMsRef={lastCameraInteractionMsRef}
+            cameraAnimUntilMsRef={cameraAnimUntilMsRef}
             wakePacerRef={wakePacerRef}
             overlayElRefs={overlayElRefs}
             overlayScreenPosRef={overlayScreenPosRef}
@@ -1491,12 +1670,12 @@ export const Office3DStage = memo(function Office3DStage({
                 )}
               </button>
 
-              <div className="inline-flex items-center divide-x divide-slate-200/80 rounded-full border-b-2 border-slate-200 bg-white/95 shadow-sm ring-1 ring-slate-100">
+              <div className="inline-flex items-center divide-x divide-slate-200/80 rounded-full border-b-2 border-slate-200 bg-white/95 shadow-sm ring-1 ring-slate-100 dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-900/95 dark:ring-slate-800">
                 <button
                   type="button"
                   onClick={() => void handleCycleLighting()}
                   aria-label={t('office.lightingAria')}
-                  className="relative inline-flex items-center justify-center px-2 py-1 text-slate-700 active:scale-95"
+                  className="relative inline-flex items-center justify-center px-2 py-1 text-slate-700 active:scale-95 dark:text-slate-200"
                 >
                   {lightingIcon}
                   {lightingMode === 'AUTO' && (
@@ -1515,7 +1694,7 @@ export const Office3DStage = memo(function Office3DStage({
                     setPhotoMode(true);
                   }}
                   aria-label={t('office.photoModeAria')}
-                  className="inline-flex items-center justify-center px-2 py-1 text-slate-600 active:scale-95"
+                  className="inline-flex items-center justify-center px-2 py-1 text-slate-600 active:scale-95 dark:text-slate-200"
                 >
                   <Camera className="h-3.5 w-3.5" />
                 </button>
@@ -1550,11 +1729,13 @@ export const Office3DStage = memo(function Office3DStage({
           {selectedStaff && (
             <StaffProfilePopover
               staff={selectedStaff}
+              companyId={activeCompanyId}
               mood={selectedStaffMood}
+              coins={companyCoins}
               hideBalance={hideBalance}
               vipUnlocked={vipUnlocked}
               hasAiKey={Boolean(getProviderApiKey(loadGeminiAiConfig()))}
-              keyboardOpen={parentKeyboardOpen}
+              keyboardOpen={effectiveKeyboardOpen}
               bottomOffsetPx={keyboardOffsetPx > 0 ? keyboardOffsetPx + 8 : undefined}
               onAskStaff={(q) => void handleAskStaff(selectedStaff.staffId, q)}
               onOpenAiSettings={() => {
@@ -1564,6 +1745,15 @@ export const Office3DStage = memo(function Office3DStage({
                 void setActiveTab('SETTINGS');
               }}
               onSelectAccessory={setStaffAccessory}
+              onUpdateProfile={updateStaffProfile}
+              onBoostMood={async (sid) => {
+                const ok = await boostStaffMoodWithCoins(sid, 15);
+                if (ok) {
+                  setMoodRev((r) => r + 1);
+                  world.triggerGoalCelebration();
+                }
+                return ok;
+              }}
               onOpenShop={() => {
                 const active = world.getActiveBossInquiry();
                 if (active) world.dismissAgentFromBoss(active.staffId);
@@ -1581,6 +1771,27 @@ export const Office3DStage = memo(function Office3DStage({
             />
           )}
 
+          {/* Matched Receipt Shortcut Pill from AI Search */}
+          {matchedReceiptTx?.receiptUri && matchedReceiptTx.receiptSource && (
+            <button
+              type="button"
+              onPointerDown={stopTouch}
+              onClick={() => setViewingReceiptTx(matchedReceiptTx)}
+              className="pointer-events-auto absolute bottom-20 left-1/2 z-30 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-blue-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-2 ring-white active:scale-95"
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              <span>{t('staff.action.openMatchedReceipt')}</span>
+            </button>
+          )}
+
+          {viewingReceiptTx?.receiptUri && viewingReceiptTx.receiptSource && (
+            <ReceiptLightboxModal
+              uri={viewingReceiptTx.receiptUri}
+              source={viewingReceiptTx.receiptSource}
+              onClose={() => setViewingReceiptTx(null)}
+            />
+          )}
+
           {/* Compact Follow-Up Chat Bar while Staff waits for Boss reply */}
           {!selectedStaff && inquiryUiState?.phase === 'FOLLOW_UP' && (
             <div
@@ -1588,12 +1799,12 @@ export const Office3DStage = memo(function Office3DStage({
               data-testid="staff-followup-bar"
               style={
                 keyboardOffsetPx > 0
-                  ? { bottom: `${keyboardOffsetPx + 10}px` }
-                  : parentKeyboardOpen
-                    ? { bottom: 'calc(var(--mlc-ime-bottom, 0px) + 10px)' }
+                  ? { bottom: `${keyboardOffsetPx + 8}px` }
+                  : effectiveKeyboardOpen
+                    ? { bottom: 'calc(var(--mlc-ime-bottom, 0px) + 8px)' }
                     : undefined
               }
-              className="pointer-events-auto absolute inset-x-3 bottom-4 z-20 rounded-2xl bg-white/95 p-2 shadow-xl ring-1 ring-indigo-200"
+              className="pointer-events-auto absolute inset-x-3 bottom-4 z-20 rounded-2xl bg-white/95 p-2 shadow-xl ring-1 ring-indigo-200 dark:bg-slate-900/95 dark:ring-indigo-800"
             >
               <form
                 onSubmit={(e) => {
@@ -1602,8 +1813,10 @@ export const Office3DStage = memo(function Office3DStage({
                 }}
                 className="flex items-center gap-1.5"
               >
-                <span className="shrink-0 rounded-xl bg-indigo-100 px-2 py-1 text-[10px] font-extrabold text-indigo-700">
-                  {STAFF_ROSTER.find((p) => p.id === inquiryUiState.staffId)?.name ?? 'AI'}
+                <span className="shrink-0 rounded-xl bg-indigo-100 px-2 py-1 text-[10px] font-extrabold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                  {staffStats.find((s) => s.staffId === inquiryUiState.staffId)?.name ??
+                    STAFF_ROSTER.find((p) => p.id === inquiryUiState.staffId)?.name ??
+                    'AI'}
                 </span>
                 <input
                   type="text"
@@ -1612,8 +1825,40 @@ export const Office3DStage = memo(function Office3DStage({
                   onFocus={() => world.setBossInputFocused(inquiryUiState.staffId, true)}
                   onBlur={() => world.setBossInputFocused(inquiryUiState.staffId, false)}
                   placeholder={t('staff.ask.followUpPlaceholder')}
-                  className="min-w-0 flex-1 rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                  className="min-w-0 flex-1 rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-400 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700"
                 />
+                <button
+                  type="button"
+                  disabled={followUpListening}
+                  aria-label={t('voice.tapToSpeak')}
+                  onClick={async () => {
+                    setFollowUpListening(true);
+                    try {
+                      const spoken = await captureVoiceText({
+                        locale: languageToSpeechLocale(language),
+                        prompt: t('voice.staffPrompt'),
+                      });
+                      if (spoken) void handleAskStaff(inquiryUiState.staffId, spoken);
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : String(err ?? '');
+                      showStageToast(
+                        msg.includes('PERMISSION_DENIED')
+                          ? t('voice.permDenied')
+                          : t('voice.unavailable'),
+                        3000
+                      );
+                    } finally {
+                      setFollowUpListening(false);
+                    }
+                  }}
+                  className={`inline-flex shrink-0 items-center justify-center rounded-xl p-1.5 active:scale-95 ${
+                    followUpListening
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="submit"
                   disabled={!followUpDraft.trim()}
@@ -1625,7 +1870,7 @@ export const Office3DStage = memo(function Office3DStage({
                 <button
                   type="button"
                   onClick={handleDismissFollowUp}
-                  className="shrink-0 whitespace-nowrap rounded-xl bg-slate-100 px-2 py-1.5 text-[10px] font-bold text-slate-700 active:scale-95"
+                  className="shrink-0 whitespace-nowrap rounded-xl bg-slate-100 px-2 py-1.5 text-[10px] font-bold text-slate-700 active:scale-95 dark:bg-slate-800 dark:text-slate-200"
                 >
                   {t('staff.ask.dismissBtn')}
                 </button>

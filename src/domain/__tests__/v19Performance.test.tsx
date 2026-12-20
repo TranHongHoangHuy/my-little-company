@@ -32,6 +32,7 @@ vi.mock('../../components/office3d/ChibiCharacterMesh', () => ({
 
 vi.mock('../../components/office3d/IsometricCameraRig', () => ({
   IsometricCameraRig: () => null,
+  startCameraGlide: () => 0,
 }));
 
 describe('v1.9 Performance: SQLite Query Budget, Zero-Collapse 3D Stage & Frameloop Control', () => {

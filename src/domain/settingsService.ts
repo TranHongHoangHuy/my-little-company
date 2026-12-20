@@ -5,7 +5,7 @@ import {
   type CurrencyCode,
   type LanguageCode,
 } from '../i18n';
-import type { GraphicsQuality, LightingMode } from './types';
+import type { GraphicsQuality, LightingMode, ThemeMode } from './types';
 
 export interface AppSettingsState {
   hideBalance: boolean;
@@ -14,6 +14,8 @@ export interface AppSettingsState {
   batterySaver: boolean;
   graphicsQuality: GraphicsQuality;
   lightingMode: LightingMode;
+  themeMode: ThemeMode;
+  biometricEnabled: boolean;
   language: LanguageCode;
   currency: CurrencyCode;
   lastAccountId: string;
@@ -25,13 +27,21 @@ export type BooleanSettingKey =
   | 'hide_balance'
   | 'sfx_enabled'
   | 'bgm_enabled'
-  | 'battery_saver';
+  | 'battery_saver'
+  | 'biometric_enabled';
 
 function parseLightingMode(raw: string | undefined): LightingMode {
   if (raw === 'DAY' || raw === 'SUNSET' || raw === 'NIGHT' || raw === 'AUTO') {
     return raw;
   }
   return 'AUTO';
+}
+
+function parseThemeMode(raw: string | undefined): ThemeMode {
+  if (raw === 'SYSTEM' || raw === 'LIGHT' || raw === 'DARK' || raw === 'OFFICE_SYNC') {
+    return raw;
+  }
+  return 'LIGHT';
 }
 
 function parseGraphicsQuality(
@@ -78,6 +88,8 @@ export class SettingsService {
         batterySaver: graphicsQuality === 'LOW',
         graphicsQuality,
         lightingMode: parseLightingMode(map.get('lighting_mode')),
+        themeMode: parseThemeMode(map.get('theme_mode')),
+        biometricEnabled: map.get('biometric_enabled') === 'true',
         language: isValidLanguageCode(rawLang) ? rawLang : 'vi',
         currency: isValidCurrencyCode(rawCur) ? rawCur : 'VND',
         lastAccountId: map.get('last_account_id') ?? 'acc_cash',

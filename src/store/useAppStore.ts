@@ -17,8 +17,10 @@ import {
 import { DebtService, summarizeDebts } from '../domain/debtService';
 import { getTodayIsoDate } from '../domain/formatters';
 import { LedgerService } from '../domain/ledgerService';
+import { MerchantLearningService } from '../domain/merchantLearningService';
 import { PinSecurityService } from '../domain/pinSecurityService';
 import { QuestService } from '../domain/questService';
+import { QuickTemplateService } from '../domain/quickTemplateService';
 import { RecurringService } from '../domain/recurringService';
 import { ReportService } from '../domain/reportService';
 import { SavingGoalService } from '../domain/savingGoalService';
@@ -26,19 +28,23 @@ import { SettingsService } from '../domain/settingsService';
 import { ShopService, computeOfficeModifiersFromItems } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
 import { mapTransactionToOfficeJob } from '../domain/simulationMapper';
+import { boostStaffMood } from '../domain/staffAssistantAiService';
 import { StaffAssistantDataService } from '../domain/staffAssistantDataService';
 import { StaffStatsService } from '../domain/staffStatsService';
 import {
   getDefaultCurrencyForLanguage,
   setActiveLocale,
+  t as translate,
   type CurrencyCode,
 } from '../i18n';
+import { authenticateWithBiometric, syncHomeWidgetSnapshot } from '../utils/nativeBridges';
 import {
   cleanupOrphanReceiptFiles,
   deleteReceiptFile,
 } from '../utils/receiptMedia';
 import type {
   GraphicsQuality,
+  HistoryFilterState,
   LightingMode,
 } from '../domain/types';
 import {
@@ -47,6 +53,7 @@ import {
   readGlobalPrefsFromDb,
 } from './companyPrefsSync';
 import {
+  DEFAULT_HISTORY_FILTER,
   DEFAULT_MODIFIERS,
   DEFAULT_SETTINGS_STATE,
   type AppStoreState,
@@ -140,6 +147,8 @@ export function createAppStore() {
         debts,
         categories: categoryService,
       });
+      const quickTemplates = new QuickTemplateService(db.driver);
+      const merchantLearning = new MerchantLearningService(db.driver);
       const ledger = new LedgerService(db.driver, progression, bus, staffStats);
       const recurring = new RecurringService(db.driver, ledger);
       const reports = new ReportService(db.driver);
@@ -168,6 +177,8 @@ export function createAppStore() {
         achievements,
         staffStats,
         staffAssistantData,
+        quickTemplates,
+        merchantLearning,
         backup,
         pin,
         settings,
@@ -181,7 +192,7 @@ export function createAppStore() {
 
     const runLoadAllData = async () => {
       const svc = requireServices();
-      const { selectedMonthKey, historyAccountId, historySearchQuery } = get();
+      const { selectedMonthKey, historyFilter } = get();
       const todayIso = getTodayIsoDate();
       const thisMonthKey = todayIso.slice(0, 7);
 
@@ -206,9 +217,14 @@ export function createAppStore() {
         svc.progression.getState(),
         svc.budgets.getMonthlyBudgets(selectedMonthKey),
         svc.ledger.queryTransactions({
-          monthKey: selectedMonthKey,
-          accountId: historyAccountId ?? undefined,
-          searchQuery: historySearchQuery || undefined,
+          scope: historyFilter.scope,
+          monthKey: historyFilter.scope === 'ALL' ? undefined : selectedMonthKey,
+          accountId: historyFilter.accountId ?? undefined,
+          categoryId: historyFilter.categoryId ?? undefined,
+          txType: historyFilter.txType ?? undefined,
+          tag: historyFilter.tag ?? undefined,
+          hasReceiptOnly: historyFilter.hasReceiptOnly || undefined,
+          searchQuery: historyFilter.searchQuery || undefined,
         }),
       ]);
 
@@ -272,6 +288,20 @@ export function createAppStore() {
         bgmEnabled: settings.bgmEnabled,
       });
 
+      const todayGroup = historyGroups.find((g) => g.date === todayIso);
+      const todayExp = todayGroup?.dailyExpense ?? 0;
+      void syncHomeWidgetSnapshot({
+        title: translate('app.name'),
+        assetsLabel: translate('hud.totalAssets'),
+        assetsValue: settings.hideBalance ? '••••••••' : totalSummary.totalAssets.toLocaleString('vi-VN'),
+        todayExpenseLabel: translate('widget.todayExpense'),
+        todayExpenseValue: settings.hideBalance ? '••••' : todayExp.toLocaleString('vi-VN'),
+        btnQuickAdd: translate('widget.btnQuickAdd'),
+        btnScan: translate('widget.btnScan'),
+        btnVoice: translate('widget.btnVoice'),
+        hideBalance: settings.hideBalance,
+      });
+
       set({
         accounts,
         allAccounts,
@@ -333,6 +363,8 @@ export function createAppStore() {
       selectedMonthKey: currentMonth,
       historyAccountId: null,
       historySearchQuery: '',
+      historyFilter: DEFAULT_HISTORY_FILTER,
+      quickTemplates: [],
 
       accounts: [],
       allAccounts: [],
@@ -384,6 +416,7 @@ export function createAppStore() {
 
       photoMode: false,
       quickAddOpen: false,
+      quickAddAutoScan: false,
       editingTransaction: null,
       quickAddPresetDate: null,
 
@@ -496,22 +529,50 @@ export function createAppStore() {
       },
 
       setHistoryFilter: async (filter) => {
-        set((state) => ({
-          historyAccountId:
-            filter.accountId !== undefined ? filter.accountId : state.historyAccountId,
-          historySearchQuery:
-            filter.searchQuery !== undefined ? filter.searchQuery : state.historySearchQuery,
-        }));
+        set((state) => {
+          const nextFilter: HistoryFilterState = {
+            ...state.historyFilter,
+            ...filter,
+          };
+          return {
+            historyFilter: nextFilter,
+            historyAccountId: nextFilter.accountId,
+            historySearchQuery: nextFilter.searchQuery,
+          };
+        });
         const svc = requireServices();
-        const { selectedMonthKey, historyAccountId, historySearchQuery } = get();
+        const { selectedMonthKey, historyFilter } = get();
         const seq = ++historyQuerySeq;
         const historyGroups = await svc.ledger.queryTransactions({
-          monthKey: selectedMonthKey,
-          accountId: historyAccountId ?? undefined,
-          searchQuery: historySearchQuery || undefined,
+          scope: historyFilter.scope,
+          monthKey: historyFilter.scope === 'ALL' ? undefined : selectedMonthKey,
+          accountId: historyFilter.accountId ?? undefined,
+          categoryId: historyFilter.categoryId ?? undefined,
+          txType: historyFilter.txType ?? undefined,
+          tag: historyFilter.tag ?? undefined,
+          hasReceiptOnly: historyFilter.hasReceiptOnly || undefined,
+          searchQuery: historyFilter.searchQuery || undefined,
         });
         if (seq !== historyQuerySeq) return;
         set({ historyGroups });
+      },
+
+      jumpToFilteredHistory: async (filter, monthKey) => {
+        soundManager.playTap();
+        const nextMonth = monthKey ?? get().selectedMonthKey;
+        const nextFilter: HistoryFilterState = {
+          ...DEFAULT_HISTORY_FILTER,
+          ...filter,
+        };
+        set({
+          activeTab: 'HISTORY',
+          photoMode: false,
+          selectedMonthKey: nextMonth,
+          historyFilter: nextFilter,
+          historyAccountId: nextFilter.accountId,
+          historySearchQuery: nextFilter.searchQuery,
+        });
+        await get().setHistoryFilter(nextFilter);
       },
 
       toggleHideBalance: async () => {
@@ -584,6 +645,40 @@ export function createAppStore() {
         return next;
       },
 
+      setThemeMode: async (mode) => {
+        const svc = requireServices();
+        await svc.settings.setSetting('theme_mode', mode);
+        mergeGlobalPrefs({ themeMode: mode });
+        soundManager.playTap();
+        set((state) => ({
+          settings: { ...state.settings, themeMode: mode },
+        }));
+      },
+
+      setBiometricEnabled: async (enabled) => {
+        const svc = requireServices();
+        await svc.settings.setSetting('biometric_enabled', enabled ? 'true' : 'false');
+        mergeGlobalPrefs({ biometricEnabled: enabled });
+        soundManager.playTap();
+        set((state) => ({
+          settings: { ...state.settings, biometricEnabled: enabled },
+        }));
+      },
+
+      unlockWithBiometric: async () => {
+        if (!get().settings.biometricEnabled || !get().pinEnabled) return false;
+        const ok = await authenticateWithBiometric({
+          title: translate('settings.pinLockTitle'),
+          subtitle: translate('pin.biometricSubtitle'),
+          cancelLabel: translate('app.close'),
+        });
+        if (ok) {
+          soundManager.playCoinIn();
+          set({ isLocked: false });
+        }
+        return ok;
+      },
+
       setLanguage: async (lang) => {
         const svc = requireServices();
         const defaultCurrency = getDefaultCurrencyForLanguage(lang);
@@ -609,11 +704,12 @@ export function createAppStore() {
       },
       subscribeSimulationJobs: (listener) => simulationBus.subscribe(listener),
 
-      openQuickAdd: (tx = null, presetDate = null) => {
+      openQuickAdd: (tx = null, presetDate = null, options) => {
         soundManager.playTap();
         set({
           photoMode: false,
           quickAddOpen: true,
+          quickAddAutoScan: Boolean(options?.autoScan),
           editingTransaction: tx,
           quickAddPresetDate: presetDate,
         });
@@ -622,6 +718,7 @@ export function createAppStore() {
       closeQuickAdd: () =>
         set({
           quickAddOpen: false,
+          quickAddAutoScan: false,
           editingTransaction: null,
           quickAddPresetDate: null,
         }),
@@ -629,6 +726,55 @@ export function createAppStore() {
       getNoteSuggestions: async (categoryId, limit = 6) => {
         if (!services || !categoryId) return [];
         return services.cfo.getNoteSuggestions(categoryId, limit);
+      },
+
+      loadQuickTemplates: async () => {
+        const svc = requireServices();
+        const list = await svc.quickTemplates.listTemplates();
+        set({ quickTemplates: list });
+        return list;
+      },
+
+      saveQuickTemplate: async (input) => {
+        const svc = requireServices();
+        const created = await svc.quickTemplates.createTemplate(input);
+        const list = await svc.quickTemplates.listTemplates();
+        soundManager.playStamp();
+        set({ quickTemplates: list });
+        return created;
+      },
+
+      deleteQuickTemplate: async (id) => {
+        const svc = requireServices();
+        await svc.quickTemplates.deleteTemplate(id);
+        const list = await svc.quickTemplates.listTemplates();
+        soundManager.playTap();
+        set({ quickTemplates: list });
+      },
+
+      loadRecentTags: async (limit = 16) => {
+        const svc = requireServices();
+        return svc.ledger.listRecentTags(limit);
+      },
+
+      loadAnnualReport: async (year) => {
+        const svc = requireServices();
+        return svc.reports.getAnnualReport(year);
+      },
+
+      learnMerchantCategory: async (merchant, categoryId) => {
+        const svc = requireServices();
+        return svc.merchantLearning.learnRule(merchant, categoryId);
+      },
+
+      lookupLearnedMerchantCategory: async (merchant) => {
+        const svc = requireServices();
+        return svc.merchantLearning.findLearnedCategory(merchant);
+      },
+
+      findReceiptsForAssistant: async (query, limit = 5) => {
+        const svc = requireServices();
+        return svc.ledger.findTransactionsWithReceipts(query, limit);
       },
 
       saveTransaction: async (input, editId) => {
@@ -664,6 +810,25 @@ export function createAppStore() {
         return saved;
       },
 
+      saveSplitTransaction: async (parts) => {
+        const svc = requireServices();
+        const prevLevel = get().companyState?.level ?? 1;
+        const created = await svc.ledger.createSplitTransactions(parts);
+        soundManager.playPaperOut();
+        await loadAllData();
+        set({
+          quickAddOpen: false,
+          quickAddAutoScan: false,
+          editingTransaction: null,
+          quickAddPresetDate: null,
+        });
+        const nextLevel = get().companyState?.level ?? 1;
+        if (nextLevel > prevLevel) {
+          soundManager.playLevelUp();
+        }
+        return created;
+      },
+
       recordTransactionFromStaff: async (input, staffId) => {
         const svc = requireServices();
         const prevLevel = get().companyState?.level ?? 1;
@@ -684,6 +849,24 @@ export function createAppStore() {
         }
         const job = mapTransactionToOfficeJob(saved, staffId);
         return { tx: saved, job };
+      },
+
+      updateTransactionFromStaff: async (id, input) => {
+        const svc = requireServices();
+        const updated = await svc.ledger.updateTransaction(id, input);
+        soundManager.playStamp();
+        await loadAllData();
+        return updated;
+      },
+
+      deleteTransactionFromStaff: async (id) => {
+        const svc = requireServices();
+        const prev = await svc.ledger.getTransactionById(id);
+        if (!prev) return null;
+        await svc.ledger.deleteTransaction(id);
+        soundManager.playTap();
+        await loadAllData();
+        return prev;
       },
 
       buildStaffAssistantSnapshot: async (question, options) => {
@@ -879,6 +1062,27 @@ export function createAppStore() {
         await svc.staffStats.setCustomAccessory(staffId, accessory);
         soundManager.playTap();
         await loadAllData();
+      },
+
+      updateStaffProfile: async (staffId, patch) => {
+        const svc = requireServices();
+        await svc.staffStats.updateStaffProfile(staffId, patch);
+        soundManager.playTap();
+        await loadAllData();
+      },
+
+      boostStaffMoodWithCoins: async (staffId, cost = 15) => {
+        const svc = requireServices();
+        const state = await svc.progression.getState();
+        if (state.coins < cost) return false;
+        await svc.db.driver.run(
+          'UPDATE company_state SET coins = MAX(0, coins - ?) WHERE id = 1',
+          [cost]
+        );
+        boostStaffMood(staffId);
+        soundManager.playCoinIn();
+        await loadAllData();
+        return true;
       },
 
       triggerDailyHuddle: async () => {

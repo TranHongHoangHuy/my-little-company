@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { isValidIsoDate, isValidMonthKey, removeVietnameseTones } from './formatters';
 
 export const BACKUP_FORMAT = 'MY_LITTLE_COMPANY_BACKUP';
-export const BACKUP_SCHEMA_VERSION = 4;
+export const BACKUP_SCHEMA_VERSION = 5;
 
 interface BackupPayload {
   format: string;
@@ -42,6 +42,8 @@ interface BackupPayload {
     search_text?: string;
     receipt_uri?: string | null;
     receipt_source?: string | null;
+    tags_json?: string;
+    split_group_id?: string | null;
     created_at: string;
     updated_at: string;
   }>;
@@ -114,6 +116,28 @@ interface BackupPayload {
     handled_count: number;
     handled_volume: number;
     custom_accessory: string | null;
+    custom_name?: string | null;
+    custom_archetype?: string | null;
+  }>;
+  quickTemplates?: Array<{
+    id: string;
+    title: string;
+    type: string;
+    amount: number;
+    category_id: string | null;
+    account_id: string;
+    to_account_id: string | null;
+    note: string;
+    tags_json: string;
+    sort_order: number;
+    created_at: string;
+  }>;
+  merchantCategoryRules?: Array<{
+    merchant_key: string;
+    merchant_display: string;
+    category_id: string;
+    hit_count: number;
+    updated_at: string;
   }>;
   debts?: Array<{
     id: string;
@@ -176,6 +200,8 @@ export class BackupService {
       recurringTemplates,
       achievementsUnlocked,
       staffStats,
+      quickTemplates,
+      merchantCategoryRules,
       debts,
       debtRepayments,
       settingsRows,
@@ -187,7 +213,7 @@ export class BackupService {
         'SELECT id, name, type, icon, color, is_default, sort_order, is_archived FROM categories ORDER BY type ASC, sort_order ASC'
       ),
       this.driver.query<BackupPayload['transactions'][number]>(
-        'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
+        'SELECT id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, tags_json, split_group_id, created_at, updated_at FROM transactions ORDER BY tx_date ASC, created_at ASC'
       ),
       this.driver.query<BackupPayload['budgets'][number]>(
         'SELECT id, category_id, month_key, limit_amount FROM budgets'
@@ -211,7 +237,13 @@ export class BackupService {
         'SELECT achievement_id, unlocked_at, claimed FROM achievements_unlocked'
       ),
       this.driver.query<NonNullable<BackupPayload['staffStats']>[number]>(
-        'SELECT staff_id, handled_count, handled_volume, custom_accessory FROM staff_stats'
+        'SELECT staff_id, handled_count, handled_volume, custom_accessory, custom_name, custom_archetype FROM staff_stats'
+      ),
+      this.driver.query<NonNullable<BackupPayload['quickTemplates']>[number]>(
+        'SELECT id, title, type, amount, category_id, account_id, to_account_id, note, tags_json, sort_order, created_at FROM quick_templates ORDER BY sort_order ASC'
+      ),
+      this.driver.query<NonNullable<BackupPayload['merchantCategoryRules']>[number]>(
+        'SELECT merchant_key, merchant_display, category_id, hit_count, updated_at FROM merchant_category_rules'
       ),
       this.driver.query<NonNullable<BackupPayload['debts']>[number]>(
         'SELECT id, type, person_name, principal_amount, repaid_amount, account_id, opened_date, due_date, note, is_settled, settled_at, is_archived, created_at, updated_at FROM debts'
@@ -250,6 +282,8 @@ export class BackupService {
       recurringTemplates,
       achievementsUnlocked,
       staffStats,
+      quickTemplates,
+      merchantCategoryRules,
       debts,
       debtRepayments,
       appSettings,
@@ -275,7 +309,8 @@ export class BackupService {
       (data.schemaVersion !== 1 &&
         data.schemaVersion !== 2 &&
         data.schemaVersion !== 3 &&
-        data.schemaVersion !== 4)
+        data.schemaVersion !== 4 &&
+        data.schemaVersion !== 5)
     ) {
       throw new Error('Tệp sao lưu không phải định dạng hợp lệ của My Little Company');
     }
@@ -424,6 +459,8 @@ export class BackupService {
       await tx.run('DELETE FROM recurring_templates');
       await tx.run('DELETE FROM achievements_unlocked');
       await tx.run('DELETE FROM staff_stats');
+      await tx.run('DELETE FROM quick_templates');
+      await tx.run('DELETE FROM merchant_category_rules');
       await tx.run('DELETE FROM accounts');
       await tx.run('DELETE FROM categories');
       await tx.run('DELETE FROM unlocked_items');
@@ -487,8 +524,8 @@ export class BackupService {
 
         await tx.run(
           `INSERT INTO transactions
-           (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, tags_json, split_group_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             txRow.id,
             txRow.type,
@@ -503,6 +540,8 @@ export class BackupService {
             txRow.receipt_source === 'CAMERA' || txRow.receipt_source === 'GALLERY'
               ? txRow.receipt_source
               : null,
+            txRow.tags_json ?? '[]',
+            txRow.split_group_id ?? null,
             txRow.created_at ?? new Date().toISOString(),
             txRow.updated_at ?? new Date().toISOString(),
           ]
@@ -603,8 +642,51 @@ export class BackupService {
 
       for (const st of data.staffStats ?? []) {
         await tx.run(
-          'INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory) VALUES (?, ?, ?, ?)',
-          [st.staff_id, st.handled_count ?? 0, st.handled_volume ?? 0, st.custom_accessory ?? null]
+          'INSERT INTO staff_stats (staff_id, handled_count, handled_volume, custom_accessory, custom_name, custom_archetype) VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            st.staff_id,
+            st.handled_count ?? 0,
+            st.handled_volume ?? 0,
+            st.custom_accessory ?? null,
+            st.custom_name ?? null,
+            st.custom_archetype ?? null,
+          ]
+        );
+      }
+
+      for (const qt of data.quickTemplates ?? []) {
+        await tx.run(
+          `INSERT INTO quick_templates
+           (id, title, type, amount, category_id, account_id, to_account_id, note, tags_json, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            qt.id,
+            qt.title,
+            qt.type,
+            qt.amount,
+            qt.category_id ?? null,
+            qt.account_id,
+            qt.to_account_id ?? null,
+            qt.note ?? '',
+            qt.tags_json ?? '[]',
+            qt.sort_order ?? 0,
+            qt.created_at ?? new Date().toISOString(),
+          ]
+        );
+      }
+
+      for (const mr of data.merchantCategoryRules ?? []) {
+        await tx.run(
+          `INSERT INTO merchant_category_rules
+           (merchant_key, merchant_display, category_id, hit_count, updated_at)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            mr.merchant_key,
+            mr.merchant_display,
+            mr.category_id,
+            mr.hit_count ?? 1,
+            mr.updated_at ?? new Date().toISOString(),
+          ]
         );
       }
 

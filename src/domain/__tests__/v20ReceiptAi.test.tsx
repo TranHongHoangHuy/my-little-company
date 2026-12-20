@@ -509,8 +509,8 @@ describe('v2.0 Receipt AI Vision (Gemini BYOK) & Smart Receipt Storage', () => {
 
   describe('Database v4, Ledger & Backup Isolation', () => {
     it('migrates to schema v4 and persists camera/gallery receipt attachments without exporting API keys', async () => {
-      expect(LATEST_SCHEMA_VERSION).toBe(4);
-      expect(BACKUP_SCHEMA_VERSION).toBe(4);
+      expect(LATEST_SCHEMA_VERSION).toBe(5);
+      expect(BACKUP_SCHEMA_VERSION).toBe(5);
 
       const db = await createAppDatabase({ inMemory: true });
       const progression = new CompanyProgressionService(db.driver);
@@ -550,7 +550,7 @@ describe('v2.0 Receipt AI Vision (Gemini BYOK) & Smart Receipt Storage', () => {
       const exported = await backup.exportBackupJson();
       expect(exported).not.toContain('AIzaSecretShouldNeverExport');
       const parsed = JSON.parse(exported);
-      expect(parsed.schemaVersion).toBe(4);
+      expect(parsed.schemaVersion).toBe(5);
       expect(parsed.transactions.find((x: { id: string }) => x.id === camTx.id).receipt_uri).toBe(
         'receipts/rcpt_cam1.webp'
       );

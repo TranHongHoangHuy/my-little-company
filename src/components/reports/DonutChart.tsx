@@ -5,9 +5,15 @@ interface DonutChartProps {
   items: CategoryBreakdownItem[];
   totalExpense: number;
   hideBalance: boolean;
+  onSelectCategory?: (categoryId: string) => void;
 }
 
-export function DonutChart({ items, totalExpense, hideBalance }: DonutChartProps) {
+export function DonutChart({
+  items,
+  totalExpense,
+  hideBalance,
+  onSelectCategory,
+}: DonutChartProps) {
   const { t, formatMoney } = useI18n();
   const size = 152;
   const strokeWidth = 22;
@@ -24,7 +30,7 @@ export function DonutChart({ items, totalExpense, hideBalance }: DonutChartProps
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="#F1F5F9"
+          className="stroke-slate-100 dark:stroke-slate-800"
           strokeWidth={strokeWidth}
         />
         {totalExpense > 0 &&
@@ -44,16 +50,18 @@ export function DonutChart({ items, totalExpense, hideBalance }: DonutChartProps
                 strokeWidth={strokeWidth}
                 strokeDasharray={`${dashLength} ${circumference}`}
                 strokeDashoffset={dashOffset}
+                className={onSelectCategory ? 'cursor-pointer transition-opacity hover:opacity-80' : undefined}
+                onClick={onSelectCategory ? () => onSelectCategory(item.categoryId) : undefined}
               />
             );
           })}
       </svg>
 
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
           {t('reports.totalExpense')}
         </span>
-        <span className="mt-0.5 max-w-[92px] truncate text-xs font-bold text-slate-900">
+        <span className="mt-0.5 max-w-[92px] truncate text-xs font-bold text-slate-900 dark:text-slate-100">
           {formatMoney(totalExpense, { hidden: hideBalance })}
         </span>
       </div>

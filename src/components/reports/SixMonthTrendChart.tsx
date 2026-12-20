@@ -32,18 +32,18 @@ export function SixMonthTrendChart({
   );
 
   return (
-    <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80">
+    <div className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-slate-200/80 dark:bg-slate-900 dark:ring-slate-800">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <BarChart3 className="h-4 w-4 text-transfer" />
-          <h3 className="text-sm font-bold text-slate-900">{t('reports.trendTitle')}</h3>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t('reports.trendTitle')}</h3>
         </div>
         <div className="flex items-center gap-2 text-[10px] font-bold">
-          <span className="inline-flex items-center gap-1 text-emerald-700">
+          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
             <span className="h-2 w-2 rounded-full bg-income" />
             {t('hud.incomeShort')}
           </span>
-          <span className="inline-flex items-center gap-1 text-rose-700">
+          <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">
             <span className="h-2 w-2 rounded-full bg-expense" />
             {t('hud.expenseShort')}
           </span>
@@ -51,8 +51,8 @@ export function SixMonthTrendChart({
       </div>
 
       {focusedPoint && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-2xl bg-slate-50 px-3 py-2 text-[11px] ring-1 ring-slate-200/70">
-          <span className="font-bold text-slate-800">{focusedPoint.label}:</span>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-2xl bg-slate-50 px-3 py-2 text-[11px] ring-1 ring-slate-200/70 dark:bg-slate-800/80 dark:ring-slate-700">
+          <span className="font-bold text-slate-800 dark:text-slate-100">{focusedPoint.label}:</span>
           <span className="font-semibold text-income">
             {formatMoney(focusedPoint.totalIncome, {
               showPlus: focusedPoint.totalIncome > 0,
@@ -101,7 +101,7 @@ export function SixMonthTrendChart({
             {points.map((pt, idx) => {
               const slotWidth = 304 / points.length;
               const centerX = 8 + slotWidth * (idx + 0.5);
-              const barW = 13;
+              const barW = points.length > 8 ? 8 : 13;
               const maxBarH = 96;
               const incH = pt.totalIncome > 0 ? Math.max(4, Math.round((pt.totalIncome / maxVal) * maxBarH)) : 2;
               const expH = pt.totalExpense > 0 ? Math.max(4, Math.round((pt.totalExpense / maxVal) * maxBarH)) : 2;
@@ -112,18 +112,21 @@ export function SixMonthTrendChart({
                   key={pt.monthKey}
                   className="cursor-pointer"
                   onClick={() => {
-                    if (isFocused && onSelectMonth && pt.monthKey !== selectedMonthKey) {
+                    if (isFocused && onSelectMonth) {
                       onSelectMonth(pt.monthKey);
                     } else {
                       setFocusedKey(pt.monthKey);
+                      if (onSelectMonth && points.length > 6) {
+                        onSelectMonth(pt.monthKey);
+                      }
                     }
                   }}
                 >
                   {isFocused && (
                     <rect
-                      x={centerX - 22}
+                      x={centerX - (points.length > 8 ? 12 : 22)}
                       y={14}
-                      width={44}
+                      width={points.length > 8 ? 24 : 44}
                       height={112}
                       rx={8}
                       fill="#EFF6FF"
@@ -132,26 +135,26 @@ export function SixMonthTrendChart({
                     />
                   )}
                   <rect
-                    x={centerX - barW - 1.5}
+                    x={centerX - barW - 1}
                     y={122 - incH}
                     width={barW}
                     height={incH}
-                    rx={3}
+                    rx={2.5}
                     fill="#10B981"
                   />
                   <rect
-                    x={centerX + 1.5}
+                    x={centerX + 1}
                     y={122 - expH}
                     width={barW}
                     height={expH}
-                    rx={3}
+                    rx={2.5}
                     fill="#F43F5E"
                   />
                   <text
                     x={centerX}
                     y={140}
                     textAnchor="middle"
-                    fontSize="10"
+                    fontSize={points.length > 8 ? '8.5' : '10'}
                     fontWeight={isFocused ? '700' : '600'}
                     fill={isFocused ? '#1D4ED8' : '#64748B'}
                   >

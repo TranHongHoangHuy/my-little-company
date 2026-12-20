@@ -35,6 +35,7 @@ vi.mock('../../components/office3d/ChibiCharacterMesh', () => ({
 
 vi.mock('../../components/office3d/IsometricCameraRig', () => ({
   IsometricCameraRig: () => null,
+  startCameraGlide: () => 0,
 }));
 
 describe('v1.5 Part 5 — Living Company 2.0 (3D Breakthrough)', () => {

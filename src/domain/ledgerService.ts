@@ -10,6 +10,7 @@ import {
 import type { SimulationBus } from './simulationBus';
 import { mapTransactionToOfficeJob } from './simulationMapper';
 import type { StaffStatsService } from './staffStatsService';
+import { normalizeTags } from './quickTemplateService';
 import type {
   AccountType,
   Category,
@@ -30,11 +31,18 @@ export interface TransactionInput {
   note?: string;
   receiptUri?: string | null;
   receiptSource?: ReceiptSource | null;
+  tags?: string[];
+  splitGroupId?: string | null;
 }
 
 export interface TransactionFilter {
+  scope?: 'MONTH' | 'ALL';
   monthKey?: string;
   accountId?: string;
+  categoryId?: string;
+  txType?: TransactionType;
+  tag?: string;
+  hasReceiptOnly?: boolean;
   searchQuery?: string;
 }
 
@@ -67,6 +75,8 @@ interface TransactionJoinRow {
   note: string;
   receipt_uri: string | null;
   receipt_source: ReceiptSource | null;
+  tags_json?: string | null;
+  split_group_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -77,12 +87,22 @@ const TX_SELECT_SQL = `
     t.category_id, c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
     t.account_id, a.name AS account_name, a.type AS account_type,
     t.to_account_id, ta.name AS to_account_name, ta.type AS to_account_type,
-    t.tx_date, t.note, t.receipt_uri, t.receipt_source, t.created_at, t.updated_at
+    t.tx_date, t.note, t.receipt_uri, t.receipt_source, t.tags_json, t.split_group_id, t.created_at, t.updated_at
   FROM transactions t
   JOIN accounts a ON a.id = t.account_id
   LEFT JOIN accounts ta ON ta.id = t.to_account_id
   LEFT JOIN categories c ON c.id = t.category_id
 `;
+
+function parseTagsColumn(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? normalizeTags(parsed.map(String)) : [];
+  } catch {
+    return [];
+  }
+}
 
 function mapTxRow(row: TransactionJoinRow): TransactionRecord {
   return {
@@ -103,6 +123,8 @@ function mapTxRow(row: TransactionJoinRow): TransactionRecord {
     note: row.note,
     receiptUri: row.receipt_uri ?? null,
     receiptSource: row.receipt_source ?? null,
+    tags: parseTagsColumn(row.tags_json),
+    splitGroupId: row.split_group_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -158,6 +180,8 @@ export class LedgerService {
     searchText: string;
     receiptUri: string | null;
     receiptSource: ReceiptSource | null;
+    tags: string[];
+    splitGroupId: string | null;
   }> {
     if (
       !Number.isSafeInteger(input.amount) ||
@@ -222,13 +246,22 @@ export class LedgerService {
     }
 
     const note = (input.note ?? '').trim();
+    const tags = normalizeTags(input.tags);
+    const splitGroupId = input.splitGroupId ? input.splitGroupId.trim() || null : null;
     const receiptUri = input.receiptUri ? input.receiptUri.trim() || null : null;
     const receiptSource: ReceiptSource | null =
       receiptUri && (input.receiptSource === 'CAMERA' || input.receiptSource === 'GALLERY')
         ? input.receiptSource
         : null;
     const searchText = removeVietnameseTones(
-      [categoryName, srcAccountName, toAccountName, note, String(input.amount)].join(' ')
+      [
+        categoryName,
+        srcAccountName,
+        toAccountName,
+        note,
+        ...tags.map((tag) => `#${tag}`),
+        String(input.amount),
+      ].join(' ')
     );
 
     return {
@@ -242,6 +275,8 @@ export class LedgerService {
       searchText,
       receiptUri: receiptSource ? receiptUri : null,
       receiptSource,
+      tags,
+      splitGroupId,
     };
   }
 
@@ -273,8 +308,8 @@ export class LedgerService {
 
       await tx.run(
         `INSERT INTO transactions
-         (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, type, amount, category_id, account_id, to_account_id, tx_date, note, search_text, receipt_uri, receipt_source, tags_json, split_group_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           clean.type,
@@ -287,6 +322,8 @@ export class LedgerService {
           clean.searchText,
           clean.receiptUri,
           clean.receiptSource,
+          JSON.stringify(clean.tags),
+          clean.splitGroupId,
           now,
           now,
         ]
@@ -359,7 +396,7 @@ export class LedgerService {
 
     await this.driver.run(
       `UPDATE transactions
-       SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, tx_date = ?, note = ?, search_text = ?, receipt_uri = ?, receipt_source = ?, updated_at = ?
+       SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, tx_date = ?, note = ?, search_text = ?, receipt_uri = ?, receipt_source = ?, tags_json = ?, split_group_id = ?, updated_at = ?
        WHERE id = ?`,
       [
         clean.type,
@@ -372,6 +409,8 @@ export class LedgerService {
         clean.searchText,
         clean.receiptUri,
         clean.receiptSource,
+        JSON.stringify(clean.tags),
+        clean.splitGroupId,
         now,
         id,
       ]
@@ -396,11 +435,66 @@ export class LedgerService {
     return rows.map((r) => r.receipt_uri);
   }
 
+  async createSplitTransactions(parts: TransactionInput[]): Promise<TransactionRecord[]> {
+    if (parts.length < 2) {
+      throw new Error('Hóa đơn tách phải có ít nhất 2 dòng');
+    }
+    const splitGroupId = `split_${crypto.randomUUID()}`;
+    const created: TransactionRecord[] = [];
+    await this.driver.transaction(async (tx) => {
+      for (const part of parts) {
+        const rec = await this.createTransaction(
+          { ...part, splitGroupId },
+          { tx, deferSideEffects: true }
+        );
+        created.push(rec);
+      }
+    });
+    if (created.length > 0) {
+      await this.finalizeTransactionSideEffects(created[0]);
+    }
+    return created;
+  }
+
+  async listRecentTags(limit = 16): Promise<string[]> {
+    const rows = await this.driver.query<{ tags_json: string }>(
+      "SELECT tags_json FROM transactions WHERE tags_json IS NOT NULL AND tags_json != '[]' ORDER BY tx_date DESC, created_at DESC LIMIT 80"
+    );
+    const counts = new Map<string, { display: string; count: number }>();
+    for (const r of rows) {
+      for (const tag of parseTagsColumn(r.tags_json)) {
+        const key = tag.toLowerCase();
+        const prev = counts.get(key);
+        if (prev) prev.count += 1;
+        else counts.set(key, { display: tag, count: 1 });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, limit)
+      .map((item) => item.display);
+  }
+
+  async findTransactionsWithReceipts(query: string, limit = 5): Promise<TransactionRecord[]> {
+    const clauses: string[] = ["t.receipt_uri IS NOT NULL AND t.receipt_uri != ''"];
+    const params: SqlParam[] = [];
+    const norm = removeVietnameseTones(query).trim();
+    if (norm.length > 0) {
+      clauses.push('t.search_text LIKE ?');
+      params.push(`%${norm}%`);
+    }
+    const rows = await this.driver.query<TransactionJoinRow>(
+      `${TX_SELECT_SQL} WHERE ${clauses.join(' AND ')} ORDER BY t.tx_date DESC, t.created_at DESC LIMIT ?`,
+      [...params, limit]
+    );
+    return rows.map(mapTxRow);
+  }
+
   async queryTransactions(filter: TransactionFilter = {}): Promise<DailyTransactionGroup[]> {
     const clauses: string[] = [];
     const params: SqlParam[] = [];
 
-    if (filter.monthKey) {
+    if (filter.scope !== 'ALL' && filter.monthKey) {
       if (!isValidMonthKey(filter.monthKey)) {
         throw new Error(`Tháng lọc không hợp lệ: ${filter.monthKey}`);
       }
@@ -412,6 +506,26 @@ export class LedgerService {
     if (filter.accountId) {
       clauses.push('(t.account_id = ? OR t.to_account_id = ?)');
       params.push(filter.accountId, filter.accountId);
+    }
+
+    if (filter.categoryId) {
+      clauses.push('t.category_id = ?');
+      params.push(filter.categoryId);
+    }
+
+    if (filter.txType) {
+      clauses.push('t.type = ?');
+      params.push(filter.txType);
+    }
+
+    if (filter.hasReceiptOnly) {
+      clauses.push("t.receipt_uri IS NOT NULL AND t.receipt_uri != ''");
+    }
+
+    if (filter.tag && filter.tag.trim().length > 0) {
+      const cleanTag = removeVietnameseTones(filter.tag.trim().replace(/^#+/, ''));
+      clauses.push('t.search_text LIKE ?');
+      params.push(`%#${cleanTag}%`);
     }
 
     if (filter.searchQuery && filter.searchQuery.trim().length > 0) {

@@ -1,6 +1,6 @@
 import type { ISqliteDriver } from './types';
 
-export const LATEST_SCHEMA_VERSION = 4;
+export const LATEST_SCHEMA_VERSION = 5;
 
 const MIGRATION_V1 = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -270,6 +270,61 @@ export async function runMigrations(driver: ISqliteDriver): Promise<void> {
       await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [4, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 5) {
+    const txCols = await driver.query<{ name: string }>('PRAGMA table_info(transactions)');
+    const hasTagsJson = txCols.some((c) => c.name === 'tags_json');
+    const hasSplitGroupId = txCols.some((c) => c.name === 'split_group_id');
+    const staffCols = await driver.query<{ name: string }>('PRAGMA table_info(staff_stats)');
+    const hasCustomName = staffCols.some((c) => c.name === 'custom_name');
+    const hasCustomArchetype = staffCols.some((c) => c.name === 'custom_archetype');
+
+    await driver.transaction(async (tx) => {
+      if (!hasTagsJson) {
+        await tx.exec("ALTER TABLE transactions ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+      }
+      if (!hasSplitGroupId) {
+        await tx.exec('ALTER TABLE transactions ADD COLUMN split_group_id TEXT NULL;');
+      }
+      if (!hasCustomName) {
+        await tx.exec('ALTER TABLE staff_stats ADD COLUMN custom_name TEXT NULL;');
+      }
+      if (!hasCustomArchetype) {
+        await tx.exec('ALTER TABLE staff_stats ADD COLUMN custom_archetype TEXT NULL;');
+      }
+
+      await tx.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tx_split_group ON transactions(split_group_id);
+
+        CREATE TABLE IF NOT EXISTS quick_templates (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('INCOME', 'EXPENSE', 'TRANSFER')),
+          amount INTEGER NOT NULL CHECK (amount > 0),
+          category_id TEXT NULL,
+          account_id TEXT NOT NULL,
+          to_account_id TEXT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS merchant_category_rules (
+          merchant_key TEXT PRIMARY KEY,
+          merchant_display TEXT NOT NULL,
+          category_id TEXT NOT NULL,
+          hit_count INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [5, new Date().toISOString()]
       );
     });
   }

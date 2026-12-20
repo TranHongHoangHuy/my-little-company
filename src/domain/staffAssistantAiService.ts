@@ -224,8 +224,41 @@ const MOOD_LIST: StaffMood[] = ['ENERGETIC', 'NORMAL', 'CHEERFUL', 'TIRED', 'GRU
 const moodCache = new Map<string, { mood: StaffMood; expiresAt: number }>();
 const MOOD_TTL_MS = 10 * 60 * 1000;
 
-export function getStaffPersonality(staffId: string): StaffPersonalityProfile {
+export const STAFF_ARCHETYPE_LIST: readonly StaffArchetype[] = [
+  'CHEERFUL_HOST',
+  'STRICT_ACCOUNTANT',
+  'GRUMPY_TSUNDERE',
+  'SHARP_FINTECH',
+  'LAZY_SLEEPY',
+  'GENTLE_CARING',
+  'WITTY_TEASING',
+  'ANALYTICAL_CFO',
+  'STOIC_SOLDIER',
+  'MOODY_GENZ',
+];
+
+const ARCHETYPE_BY_ID = new Map<StaffArchetype, StaffPersonalityProfile>(
+  Object.values(STAFF_PERSONALITIES).map((p) => [p.archetype, p])
+);
+
+export function getStaffPersonality(
+  staffId: string,
+  customArchetype?: string | null
+): StaffPersonalityProfile {
+  if (customArchetype) {
+    const found = ARCHETYPE_BY_ID.get(customArchetype as StaffArchetype);
+    if (found) return { ...found, staffId };
+  }
   return STAFF_PERSONALITIES[staffId] ?? DEFAULT_PERSONALITY;
+}
+
+export function boostStaffMood(
+  staffId: string,
+  durationMs = 30 * 60 * 1000,
+  nowMs = Date.now()
+): StaffMood {
+  moodCache.set(staffId, { mood: 'ENERGETIC', expiresAt: nowMs + durationMs });
+  return 'ENERGETIC';
 }
 
 export function rollStaffMood(staffId: string, rng: () => number = Math.random): StaffMood {
@@ -417,8 +450,103 @@ export interface StaffAssistantReply {
   bubbles: string[];
   followUp: string | null;
   transactionsToCreate: ProposedTransaction[];
+  editLastTransaction?: { amount?: number; categoryHint?: string; note?: string } | null;
+  deleteLastTransaction?: boolean;
+  receiptSearchQuery?: string | null;
   source: 'ai' | 'offline' | 'local_dismiss';
   usedModel?: string;
+}
+
+export interface ExpandedCommandMatch {
+  kind: 'TRANSFER' | 'EDIT_LAST' | 'DELETE_LAST' | 'RECEIPT_SEARCH';
+  transfer?: ProposedTransaction;
+  editPatch?: { amount?: number; note?: string };
+  receiptQuery?: string;
+}
+
+export function parseExpandedStaffCommand(
+  question: string,
+  snapshot: StaffFinancialSnapshot
+): ExpandedCommandMatch | null {
+  const norm = removeVietnameseTones(question).toLowerCase().trim();
+  if (!norm) return null;
+
+  // 1. Delete last transaction
+  if (
+    /(xoa|huy|bo)\s+(giao dich|khoan|don)\s+(vua|moi)\s+(ghi|nhap|tao|luu)/.test(norm) ||
+    /^(xoa giao dich vua roi|xoa cai vua nhap|delete last transaction)$/.test(norm)
+  ) {
+    return { kind: 'DELETE_LAST' };
+  }
+
+  // 2. Edit last transaction amount
+  if (
+    /(sua|chinh|doi)\s+(?:lai\s+)?(?:giao dich|khoan|don|cai)/.test(norm) &&
+    /(vua|moi|gan nhat|truoc)/.test(norm)
+  ) {
+    const amount = parseVietnameseMoneyToken(question);
+    if (amount && amount > 0) {
+      return { kind: 'EDIT_LAST', editPatch: { amount } };
+    }
+  }
+
+  // 3. Receipt lookup ("mở hóa đơn mua quần áo", "xem ảnh hóa đơn cà phê")
+  const receiptMatch = norm.match(
+    /(?:mo|xem|tim|cho xem)\s+(?:anh\s+)?(?:hoa don|bill|bien lai|receipt)(?:\s+(?:mua|ve|cua|cho))?\s*(.*)$/
+  );
+  if (receiptMatch) {
+    const q = receiptMatch[1]
+      .replace(/\b(tuan truoc|thang nay|thang truoc|hom nay|hom qua|gan nhat|di|nhe|nha|em)\b/g, '')
+      .trim();
+    return { kind: 'RECEIPT_SEARCH', receiptQuery: q };
+  }
+
+  // 4. Internal transfer ("chuyển 2 triệu từ ngân hàng sang tiền mặt")
+  if (/(chuyen|rut|nap|transfer)/.test(norm) && /(tu|sang|qua|vao|to|from)/.test(norm)) {
+    const amount = parseVietnameseMoneyToken(question);
+    const wallets = snapshot.core?.wallets ?? [];
+    if (amount && amount > 0 && wallets.length >= 2) {
+      const findAcc = (hint: string) => {
+        if (/(tien mat|vi mat|cash|ket)/.test(hint)) {
+          return wallets.find((a) => a.type === 'CASH');
+        }
+        if (/(ngan hang|bank|the|tai khoan|atm|tk)/.test(hint)) {
+          return wallets.find((a) => a.type === 'BANK');
+        }
+        if (/(vi dien tu|momo|zalopay|ewallet|shopee)/.test(hint)) {
+          return wallets.find((a) => a.type === 'EWALLET');
+        }
+        return wallets.find((a) => removeVietnameseTones(a.name).toLowerCase().includes(hint.trim()));
+      };
+
+      const splitMatch = norm.match(/tu\s+(.+?)\s+(?:sang|qua|vao|den)\s+(.+)$/);
+      let fromAcc = splitMatch ? findAcc(splitMatch[1]) : undefined;
+      let toAcc = splitMatch ? findAcc(splitMatch[2]) : undefined;
+      if (!fromAcc && /rut/.test(norm)) {
+        fromAcc = wallets.find((a) => a.type === 'BANK');
+        toAcc = wallets.find((a) => a.type === 'CASH');
+      } else if (!fromAcc && /nap/.test(norm)) {
+        fromAcc = wallets.find((a) => a.type === 'CASH');
+        toAcc = wallets.find((a) => a.type === 'EWALLET' || a.type === 'BANK');
+      }
+      if (fromAcc && toAcc && fromAcc.id !== toAcc.id) {
+        return {
+          kind: 'TRANSFER',
+          transfer: {
+            type: 'TRANSFER',
+            amount,
+            categoryId: null,
+            accountId: fromAcc.id,
+            toAccountId: toAcc.id,
+            txDate: snapshot.todayIso,
+            note: question.trim().slice(0, 80),
+          },
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 function hasEmoji(text: string): boolean {

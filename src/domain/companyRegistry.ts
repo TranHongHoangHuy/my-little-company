@@ -1,7 +1,7 @@
 import { DEFAULT_COMPANY_DB_NAME } from '../db/database';
 import { isValidLanguageCode, type LanguageCode } from '../i18n';
 import { removeVietnameseTones } from './formatters';
-import type { GraphicsQuality } from './types';
+import type { GraphicsQuality, ThemeMode } from './types';
 
 export const MAX_COMPANIES = 5;
 export const DEFAULT_COMPANY_ID = 'default';
@@ -34,6 +34,8 @@ export interface GlobalAppPreferences {
   bgmEnabled?: boolean;
   batterySaver?: boolean;
   graphicsQuality?: GraphicsQuality;
+  themeMode?: ThemeMode;
+  biometricEnabled?: boolean;
   pinHash?: string | null;
   pinSalt?: string | null;
   pinLength?: number | null;

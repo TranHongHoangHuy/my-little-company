@@ -2,6 +2,7 @@ import type { ISqliteDriver } from '../db/types';
 import { localizeCategoryName, t } from '../i18n';
 import { getMonthDateBounds, getPreviousMonthKey, isValidMonthKey } from './formatters';
 import type {
+  AnnualReport,
   CategoryBreakdownItem,
   CeoGrade,
   CeoReportCard,
@@ -9,6 +10,7 @@ import type {
   MonthlyReport,
   MonthlyTrendPoint,
   SavingGoalView,
+  TagSpendingItem,
 } from './types';
 
 interface BreakdownRow {
@@ -99,6 +101,129 @@ export class ReportService {
       prevMonthExpense,
       expenseChangePct,
       categoryBreakdown,
+    };
+  }
+
+  async getTagSpendingSummary(bounds?: {
+    startDate: string;
+    endDateExclusive: string;
+  }): Promise<TagSpendingItem[]> {
+    const rows = bounds
+      ? await this.driver.query<{ tags_json: string; amount: number }>(
+          "SELECT tags_json, amount FROM transactions WHERE type = 'EXPENSE' AND tags_json IS NOT NULL AND tags_json != '[]' AND tx_date >= ? AND tx_date < ?",
+          [bounds.startDate, bounds.endDateExclusive]
+        )
+      : await this.driver.query<{ tags_json: string; amount: number }>(
+          "SELECT tags_json, amount FROM transactions WHERE type = 'EXPENSE' AND tags_json IS NOT NULL AND tags_json != '[]'"
+        );
+
+    const map = new Map<string, TagSpendingItem>();
+    for (const row of rows) {
+      let tags: string[] = [];
+      try {
+        const parsed = JSON.parse(row.tags_json);
+        if (Array.isArray(parsed)) tags = parsed.map(String);
+      } catch {
+        tags = [];
+      }
+      const amt = Number(row.amount ?? 0);
+      for (const raw of tags) {
+        const tag = raw.trim().replace(/^#+/, '');
+        if (!tag) continue;
+        const key = tag.toLowerCase();
+        const prev = map.get(key);
+        if (prev) {
+          prev.amount += amt;
+          prev.count += 1;
+        } else {
+          map.set(key, { tag, amount: amt, count: 1 });
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }
+
+  async getAnnualReport(year: number): Promise<AnnualReport> {
+    const startDate = `${year}-01-01`;
+    const endDateExclusive = `${year + 1}-01-01`;
+    const [monthlyRows, breakdownRows, tagBreakdown] = await Promise.all([
+      this.driver.query<{
+        mk: string;
+        total_income: number;
+        total_expense: number;
+      }>(
+        `SELECT
+          substr(tx_date, 1, 7) AS mk,
+          COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS total_income,
+          COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS total_expense
+         FROM transactions
+         WHERE tx_date >= ? AND tx_date < ?
+         GROUP BY mk`,
+        [startDate, endDateExclusive]
+      ),
+      this.driver.query<BreakdownRow>(
+        `SELECT
+          c.id AS category_id,
+          c.name AS category_name,
+          c.icon AS category_icon,
+          c.color AS category_color,
+          SUM(t.amount) AS amount
+         FROM transactions t
+         JOIN categories c ON c.id = t.category_id
+         WHERE t.tx_date >= ? AND t.tx_date < ? AND t.type = 'EXPENSE'
+         GROUP BY c.id, c.name, c.icon, c.color
+         ORDER BY amount DESC, c.sort_order ASC`,
+        [startDate, endDateExclusive]
+      ),
+      this.getTagSpendingSummary({ startDate, endDateExclusive }),
+    ]);
+
+    const rowMap = new Map(monthlyRows.map((r) => [r.mk, r]));
+    const months: MonthlyTrendPoint[] = [];
+    let totalIncome = 0;
+    let totalExpense = 0;
+    for (let m = 1; m <= 12; m++) {
+      const mk = `${year}-${String(m).padStart(2, '0')}`;
+      const row = rowMap.get(mk);
+      const inc = Number(row?.total_income ?? 0);
+      const exp = Number(row?.total_expense ?? 0);
+      const net = inc - exp;
+      const rate = inc > 0 ? Math.round((net / inc) * 1000) / 10 : 0;
+      totalIncome += inc;
+      totalExpense += exp;
+      months.push({
+        monthKey: mk,
+        label: `T${m}`,
+        totalIncome: inc,
+        totalExpense: exp,
+        netSavings: net,
+        savingsRatePct: rate,
+      });
+    }
+
+    const netSavings = totalIncome - totalExpense;
+    const savingsRatePct = totalIncome > 0 ? Math.round((netSavings / totalIncome) * 1000) / 10 : 0;
+    const categoryBreakdown: CategoryBreakdownItem[] = breakdownRows.map((row) => {
+      const amount = Number(row.amount);
+      return {
+        categoryId: row.category_id,
+        categoryName: row.category_name,
+        categoryIcon: row.category_icon,
+        categoryColor: row.category_color,
+        amount,
+        percentage: totalExpense > 0 ? Math.round((amount / totalExpense) * 1000) / 10 : 0,
+      };
+    });
+
+    return {
+      year,
+      months,
+      totalIncome,
+      totalExpense,
+      netSavings,
+      savingsRatePct,
+      categoryBreakdown,
+      tagBreakdown,
     };
   }
 

@@ -19,6 +19,52 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
+html.dark {
+  color-scheme: dark;
+  background-color: #020617;
+}
+
+html.dark body {
+  background-color: #020617;
+  color: #f1f5f9;
+}
+
+/* Global Dark Mode surface overrides for existing cards, tabs, and modals */
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90 {
+  background-color: rgb(15 23 42 / 0.96);
+}
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-100,
+html.dark .bg-slate-100\/95 {
+  background-color: rgb(30 41 59 / 0.92);
+}
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9;
+}
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1;
+}
+html.dark .ring-slate-200,
+html.dark .ring-slate-200\/80,
+html.dark .ring-slate-200\/70,
+html.dark .ring-slate-100 {
+  --tw-ring-color: rgb(51 65 85 / 0.85);
+}
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-200\/80 {
+  border-color: rgb(51 65 85 / 0.8);
+}
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-slate-200\/80 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgb(51 65 85 / 0.75);
+}
+
 @keyframes mlc-bubble-pop {
   0% {
     opacity: 0;

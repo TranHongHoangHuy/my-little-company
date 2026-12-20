@@ -59,8 +59,59 @@ export interface TransactionRecord {
   note: string;
   receiptUri?: string | null;
   receiptSource?: ReceiptSource | null;
+  tags?: string[];
+  splitGroupId?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HistoryFilterState {
+  scope: 'MONTH' | 'ALL';
+  accountId: string | null;
+  categoryId: string | null;
+  txType: TransactionType | null;
+  tag: string | null;
+  hasReceiptOnly: boolean;
+  searchQuery: string;
+}
+
+export interface QuickTemplate {
+  id: string;
+  title: string;
+  type: TransactionType;
+  amount: number;
+  categoryId: string | null;
+  accountId: string;
+  toAccountId: string | null;
+  note: string;
+  tags: string[];
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface MerchantCategoryRule {
+  merchantKey: string;
+  merchantDisplay: string;
+  categoryId: string;
+  hitCount: number;
+  updatedAt: string;
+}
+
+export interface TagSpendingItem {
+  tag: string;
+  amount: number;
+  count: number;
+}
+
+export interface AnnualReport {
+  year: number;
+  months: MonthlyTrendPoint[];
+  totalIncome: number;
+  totalExpense: number;
+  netSavings: number;
+  savingsRatePct: number;
+  categoryBreakdown: CategoryBreakdownItem[];
+  tagBreakdown: TagSpendingItem[];
 }
 
 export interface DailyTransactionGroup {
@@ -275,6 +326,7 @@ export type StaffAccessory = 'none' | 'headset' | 'hairclip' | 'sunglasses' | 'b
 
 export type LightingMode = 'AUTO' | 'DAY' | 'SUNSET' | 'NIGHT';
 export type GraphicsQuality = 'LOW' | 'BALANCED' | 'HIGH';
+export type ThemeMode = 'SYSTEM' | 'LIGHT' | 'DARK' | 'OFFICE_SYNC';
 
 export interface AchievementView {
   id: string;
@@ -294,6 +346,8 @@ export interface AchievementView {
 export interface StaffStatView {
   staffId: string;
   name: string;
+  customName?: string | null;
+  customArchetype?: string | null;
   department: 'RECEPTION' | 'ACCOUNTING' | 'TREASURY' | 'VAULT';
   roleTitle: string;
   quote: string;
