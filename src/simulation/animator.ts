@@ -9,7 +9,10 @@ export type AnimState =
   | 'DEPOSIT'
   | 'WITHDRAW'
   | 'CELEBRATE'
-  | 'REST';
+  | 'REST'
+  | 'LOOK_UP_BOSS'
+  | 'RUN_ERRAND'
+  | 'TALK_TO_BOSS';
 
 export interface CharacterPose {
   rootY: number;
@@ -214,6 +217,56 @@ export function sampleCharacterPose(
         rightArmZ: -0.18,
         leftLegX: 0,
         rightLegX: 0,
+      };
+    }
+
+    case 'LOOK_UP_BOSS':
+      return {
+        rootY: Math.sin(t * 2.6) * 0.015,
+        bodyTiltX: -0.05,
+        bodyTiltZ: Math.sin(t * 1.2) * 0.025,
+        headPitch: -0.46 + Math.sin(t * 1.8) * 0.04,
+        headYaw: Math.sin(t * 1.1) * 0.14,
+        leftArmX: 0.04,
+        leftArmZ: 0.18,
+        rightArmX: -0.06,
+        rightArmZ: -0.18,
+        leftLegX: 0,
+        rightLegX: 0,
+      };
+
+    case 'TALK_TO_BOSS': {
+      const wave = Math.sin(t * 6.5);
+      return {
+        rootY: Math.abs(Math.sin(t * 4.5)) * 0.025,
+        bodyTiltX: -0.04,
+        bodyTiltZ: Math.sin(t * 2.2) * 0.03,
+        headPitch: -0.44 + Math.sin(t * 6.0) * 0.06,
+        headYaw: Math.sin(t * 2.0) * 0.1,
+        leftArmX: -0.58 + wave * 0.24,
+        leftArmZ: 0.22,
+        rightArmX: -0.78 - wave * 0.28,
+        rightArmZ: -0.22,
+        leftLegX: 0,
+        rightLegX: 0,
+      };
+    }
+
+    case 'RUN_ERRAND': {
+      const stride = Math.sin(t * 12.2);
+      const holdingDoc = carryStacks > 0;
+      return {
+        rootY: Math.abs(Math.sin(t * 12.2)) * 0.062,
+        bodyTiltX: 0.16,
+        bodyTiltZ: stride * 0.05,
+        headPitch: -0.04,
+        headYaw: 0,
+        leftArmX: holdingDoc ? -1.1 : -stride * 0.98,
+        leftArmZ: holdingDoc ? -0.2 : 0.16,
+        rightArmX: holdingDoc ? -1.1 : stride * 0.98,
+        rightArmZ: holdingDoc ? 0.2 : -0.16,
+        leftLegX: stride * 0.95,
+        rightLegX: -stride * 0.95,
       };
     }
   }

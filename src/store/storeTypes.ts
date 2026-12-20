@@ -22,6 +22,7 @@ import type {
 } from '../domain/settingsService';
 import type { ShopService } from '../domain/shopService';
 import type { SimulationBus } from '../domain/simulationBus';
+import type { StaffFinancialSnapshot, StaffAssistantDataService } from '../domain/staffAssistantDataService';
 import type { StaffStatsService } from '../domain/staffStatsService';
 import type { CurrencyCode, LanguageCode } from '../i18n';
 import type {
@@ -135,6 +136,14 @@ export interface AppStoreState {
   getNoteSuggestions: (categoryId: string, limit?: number) => Promise<string[]>;
 
   saveTransaction: (input: TransactionInput, editId?: string) => Promise<TransactionRecord>;
+  recordTransactionFromStaff: (
+    input: TransactionInput,
+    staffId: string
+  ) => Promise<{ tx: TransactionRecord; job: OfficeJobEvent }>;
+  buildStaffAssistantSnapshot: (
+    question: string,
+    options?: { lightOnly?: boolean }
+  ) => Promise<StaffFinancialSnapshot>;
   removeTransaction: (id: string) => Promise<void>;
   saveBudget: (categoryId: string, limitAmount: number) => Promise<void>;
   removeBudget: (categoryId: string) => Promise<void>;
@@ -283,6 +292,7 @@ export interface ServiceContainer {
   quests: QuestService;
   achievements: AchievementService;
   staffStats: StaffStatsService;
+  staffAssistantData: StaffAssistantDataService;
   backup: BackupService;
   pin: PinSecurityService;
   settings: SettingsService;

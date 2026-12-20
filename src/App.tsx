@@ -14,6 +14,7 @@ import { ShopAndQuestsScreen } from './components/shop/ShopAndQuestsScreen';
 import { useI18n } from './i18n/useI18n';
 import { useAppStore } from './store/useAppStore';
 import { createBackPressController } from './utils/backNavigation';
+import { useKeyboardOpen } from './utils/useKeyboardOpen';
 
 const Office3DStage = lazy(() =>
   import('./components/office3d/Office3DStage').then((m) => ({
@@ -34,6 +35,8 @@ export function App() {
   const initApp = useAppStore((s) => s.initApp);
   const lockApp = useAppStore((s) => s.lockApp);
   const { t } = useI18n();
+  const { isKeyboardOpen } = useKeyboardOpen();
+  const [officeHudContainer, setOfficeHudContainer] = useState<HTMLDivElement | null>(null);
 
   const hiddenAtRef = useRef<number | null>(null);
   const backControllerRef = useRef(createBackPressController(2000));
@@ -138,20 +141,17 @@ export function App() {
   }
 
   const isOfficePhotoMode = photoMode && activeTab === 'OFFICE';
+  const isOfficeKeyboardMode = activeTab === 'OFFICE' && isKeyboardOpen && !quickAddOpen;
 
   return (
     <div className="flex h-full w-full justify-center sm:bg-slate-200/70">
-      <main className="relative mx-auto flex h-full w-full max-w-md flex-col bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60 sm:shadow-xl sm:ring-1 sm:ring-slate-300/60">
-        {!isOfficePhotoMode && <TopHud />}
-        {!isOfficePhotoMode && (activeTab === 'OFFICE' || activeTab === 'HISTORY') && (
-          <DueRecurringBanner />
-        )}
-
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <main className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60 sm:shadow-xl sm:ring-1 sm:ring-slate-300/60">
+        {/* Full-bleed fixed 3D container: NEVER resizes when TopHud/BottomNav/keyboard animate */}
+        <div className="absolute inset-0 z-0">
           <Suspense
             fallback={
               <div
-                className={`flex flex-1 items-center justify-center bg-slate-100 ${
+                className={`flex h-full w-full items-center justify-center bg-slate-100 ${
                   activeTab === 'OFFICE' ? 'flex' : 'hidden'
                 }`}
               >
@@ -165,11 +165,26 @@ export function App() {
               key={activeCompanyId}
               visible={activeTab === 'OFFICE'}
               paused={activeTab !== 'OFFICE' || quickAddOpen}
+              hudContainer={officeHudContainer}
+              isKeyboardOpen={isOfficeKeyboardMode}
             />
           </Suspense>
+        </div>
 
-          {activeTab !== 'OFFICE' && (
-            <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60">
+        {/* Foreground UI stack floats above the fixed 3D stage */}
+        {!isOfficePhotoMode && <TopHud autoCompact={isOfficeKeyboardMode} />}
+        {!isOfficePhotoMode && !isOfficeKeyboardMode && (activeTab === 'OFFICE' || activeTab === 'HISTORY') && (
+          <DueRecurringBanner />
+        )}
+
+        <div className="pointer-events-none relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
+          {activeTab === 'OFFICE' ? (
+            <div ref={setOfficeHudContainer} className="pointer-events-none relative h-full w-full" />
+          ) : (
+            <div
+              className="pointer-events-auto relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-sky-100/80 via-slate-50 to-amber-50/60"
+              style={{ paddingBottom: 'var(--mlc-ime-bottom, 0px)' }}
+            >
               {activeTab === 'HISTORY' && <HistoryScreen />}
               {activeTab === 'REPORTS' && <ReportsScreen />}
               {activeTab === 'SHOP' && <ShopAndQuestsScreen />}
@@ -178,7 +193,7 @@ export function App() {
           )}
         </div>
 
-        {!isOfficePhotoMode && <BottomNav />}
+        {!isOfficePhotoMode && !isOfficeKeyboardMode && <BottomNav />}
         <QuickAddSheet />
 
         {exitPromptVisible && (

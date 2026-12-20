@@ -134,7 +134,7 @@ export interface HttpCallResult {
 
 const EXCLUDED_MODEL_KEYWORDS = ['embedding', 'imagen', 'veo', 'tts', 'aqa'];
 
-function mapHttpFailure(status: number, bodyText: string): GeminiReceiptError {
+export function mapHttpFailure(status: number, bodyText: string): GeminiReceiptError {
   const lower = bodyText.toLowerCase();
   if (
     status === 401 ||
@@ -321,7 +321,7 @@ function performGeminiRequest(
   );
 }
 
-async function sendGenerateContentWithSelfHeal(
+export async function sendGenerateContentWithSelfHeal(
   params: {
     model: GeminiModelId;
     apiKey: string;

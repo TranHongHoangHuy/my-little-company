@@ -134,6 +134,11 @@ export class StaffStatsService {
   }
 
   async recordForOfficeJob(job: OfficeJobEvent): Promise<string> {
+    if (job.preferredStaffId && STAFF_ROSTER.some((s) => s.id === job.preferredStaffId)) {
+      await this.recordHandledTransaction(job.preferredStaffId, job.amount);
+      return job.preferredStaffId;
+    }
+
     const [companyRows, staffShopRows, statRows] = await Promise.all([
       this.driver.query<{ xp: number }>('SELECT xp FROM company_state WHERE id = 1'),
       this.driver.query<{ item_id: string }>(

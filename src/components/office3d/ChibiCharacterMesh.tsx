@@ -97,6 +97,13 @@ export const ChibiCharacterMesh = memo(function ChibiCharacterMesh({
       bodyRef.current.position.y = pose.rootY;
       bodyRef.current.rotation.x = pose.bodyTiltX;
       bodyRef.current.rotation.z = pose.bodyTiltZ;
+      if (agent.boopTimer && agent.boopTimer > 0) {
+        const p = Math.min(1, agent.boopTimer / 0.28);
+        const squash = Math.sin(p * Math.PI * 2) * 0.14 * p;
+        bodyRef.current.scale.set(1 + squash, 1 - squash * 1.15, 1 + squash);
+      } else if (bodyRef.current.scale.y !== 1) {
+        bodyRef.current.scale.set(1, 1, 1);
+      }
     }
     if (headRef.current) {
       headRef.current.rotation.x = pose.headPitch;

@@ -18,6 +18,7 @@ vi.mock('@react-three/fiber', () => ({
     size: { width: 390, height: 844 },
     gl: { capabilities: { getMaxAnisotropy: () => 4 }, domElement: null },
     scene: {},
+    invalidate: () => {},
   }),
 }));
 
@@ -106,7 +107,7 @@ describe('v1.9 Performance: SQLite Query Budget, Zero-Collapse 3D Stage & Framel
 
     expect(stage).toHaveClass('visible');
     expect(stage).not.toHaveClass('hidden');
-    expect(canvas).toHaveAttribute('data-frameloop', 'always');
+    expect(canvas).toHaveAttribute('data-frameloop', 'demand');
 
     await waitFor(() => {
       expect(setModifiersSpy).toHaveBeenCalledTimes(1);
@@ -146,6 +147,6 @@ describe('v1.9 Performance: SQLite Query Budget, Zero-Collapse 3D Stage & Framel
       await useAppStore.getState().setActiveTab('OFFICE');
     });
     expect(stage).toHaveClass('visible');
-    expect(canvas).toHaveAttribute('data-frameloop', 'always');
+    expect(canvas).toHaveAttribute('data-frameloop', 'demand');
   });
 });

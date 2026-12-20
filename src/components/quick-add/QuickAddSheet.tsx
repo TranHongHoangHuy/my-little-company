@@ -672,7 +672,7 @@ export function QuickAddSheet() {
       {/* Ergonomic 3-Tier Bottom Sheet (Fixed Top + Scrollable Middle + Fixed 4x4 Numpad) */}
       <div
         className="relative z-10 flex h-[90vh] max-h-[90vh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl"
-        style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}
+        style={{ paddingBottom: 'calc(var(--mlc-ime-bottom, 0px) + var(--sab) + 8px)' }}
       >
         {/* TIER 1 — FIXED HEADER & AMOUNT DISPLAY */}
         <div className="shrink-0 border-b border-slate-100 bg-white px-4 pb-2.5 pt-3">

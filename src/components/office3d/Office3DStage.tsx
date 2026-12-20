@@ -1,25 +1,51 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   EyeOff,
   Moon,
+  RotateCcw,
+  Send,
   Sparkles,
   Sun,
   Sunset,
   Users,
 } from 'lucide-react';
 import * as THREE from 'three';
+import { soundManager } from '../../audio/soundManager';
 import { getTodayIsoDate } from '../../domain/formatters';
-import type { StaffAccessory } from '../../domain/types';
+import {
+  askStaffAssistantAi,
+  buildInstantDismissalReply,
+  classifyMessageRouting,
+  getOrRollStaffMood,
+  shouldAllowPlayfulRefusal,
+  type StaffChatTurn,
+} from '../../domain/staffAssistantAiService';
+import { suggestInvestigationRooms } from '../../domain/staffAssistantDataService';
+import type { OfficeJobEvent, StaffAccessory } from '../../domain/types';
 import { useI18n } from '../../i18n/useI18n';
 import { resolveOfficeTier, type OfficeExpansionTier } from '../../simulation/officeLayout';
 import {
   buildSmartHuddleQuotes,
   OfficeSimulationWorld,
+  STAFF_ROSTER,
+  type BossInquiryPhase,
   type VisitorAgent,
 } from '../../simulation/officeWorld';
 import { useAppStore } from '../../store/useAppStore';
+import { getProviderApiKey, loadGeminiAiConfig } from '../../utils/receiptMedia';
+import { useKeyboardOpen } from '../../utils/useKeyboardOpen';
 import { ChibiCharacterMesh } from './ChibiCharacterMesh';
 import { IsometricCameraRig, type CameraTargetState } from './IsometricCameraRig';
 import {
@@ -38,12 +64,51 @@ import { StaffProfilePopover } from './StaffProfilePopover';
 interface Office3DStageProps {
   visible: boolean;
   paused: boolean;
+  hudContainer?: HTMLElement | null;
+  isKeyboardOpen?: boolean;
 }
 
 interface OverlayBadge {
   id: string;
   text: string;
-  tone: 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'BUBBLE';
+  tone: 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'BUBBLE' | 'QUESTION_MARK' | 'DIALOGUE' | 'STATUS';
+}
+
+interface InquiryUiState {
+  staffId: string;
+  phase: BossInquiryPhase;
+}
+
+interface RecordedTxToast {
+  txIds: string[];
+  label: string;
+}
+
+export const HIDDEN_OVERLAY_TRANSFORM = 'translate3d(-9999px, -9999px, 0)';
+
+export function formatOverlayTransform(x: number, y: number): string {
+  return `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+}
+
+export function bindOverlayElementRef(
+  id: string,
+  el: HTMLDivElement | null,
+  elMap: Map<string, HTMLDivElement>,
+  posMap: Map<string, { x: number; y: number }>
+): void {
+  if (!el) {
+    elMap.delete(id);
+    return;
+  }
+  elMap.set(id, el);
+  const pos = posMap.get(id);
+  if (pos) {
+    el.style.transform = formatOverlayTransform(pos.x, pos.y);
+    el.dataset.positioned = '1';
+  } else {
+    el.style.transform = HIDDEN_OVERLAY_TRANSFORM;
+    el.dataset.positioned = '0';
+  }
 }
 
 function getCameraPresetForTier(tier: OfficeExpansionTier): {
@@ -51,9 +116,9 @@ function getCameraPresetForTier(tier: OfficeExpansionTier): {
   panMaxX: number;
   panMaxZ: number;
 } {
-  if (tier === 3) return { zoom: 19.5, panMaxX: 7.8, panMaxZ: 7.8 };
-  if (tier === 2) return { zoom: 22.5, panMaxX: 6.5, panMaxZ: 6.8 };
-  return { zoom: 27, panMaxX: 5.0, panMaxZ: 5.5 };
+  if (tier === 3) return { zoom: 19.5, panMaxX: 11.5, panMaxZ: 11.5 };
+  if (tier === 2) return { zoom: 22.5, panMaxX: 9.5, panMaxZ: 10.0 };
+  return { zoom: 27, panMaxX: 7.5, panMaxZ: 8.0 };
 }
 
 class WebGlErrorBoundary extends Component<
@@ -222,6 +287,7 @@ function AmbientDustMotes({
 interface SceneControllerProps {
   world: OfficeSimulationWorld;
   paused: boolean;
+  isKeyboardOpen: boolean;
   batterySaver: boolean;
   qualitySpec: GraphicsQualitySpec;
   dynamicShadows: boolean;
@@ -233,13 +299,18 @@ interface SceneControllerProps {
   onContextLost: () => void;
   onContextRestored: () => void;
   cameraTargetRef: React.MutableRefObject<CameraTargetState>;
+  lastCameraInteractionMsRef: React.MutableRefObject<number>;
+  wakePacerRef: React.MutableRefObject<(() => void) | null>;
   overlayElRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  overlayScreenPosRef: React.MutableRefObject<Map<string, { x: number; y: number }>>;
   onOverlayListChange: (items: OverlayBadge[]) => void;
+  onInquiryUiChange: (state: InquiryUiState | null) => void;
 }
 
 function SceneController({
   world,
   paused,
+  isKeyboardOpen,
   batterySaver,
   qualitySpec,
   dynamicShadows,
@@ -251,14 +322,19 @@ function SceneController({
   onContextLost,
   onContextRestored,
   cameraTargetRef,
+  lastCameraInteractionMsRef,
+  wakePacerRef,
   overlayElRefs,
+  overlayScreenPosRef,
   onOverlayListChange,
+  onInquiryUiChange,
 }: SceneControllerProps) {
-  const { camera, size, gl, scene } = useThree();
+  const { camera, size, gl, scene, invalidate } = useThree();
   const [visitorsSnapshot, setVisitorsSnapshot] = useState<VisitorAgent[]>([]);
   const lastVisitorKeyRef = useRef('');
   const lastOverlayKeyRef = useRef('');
-  const frameAccumRef = useRef(0);
+  const lastInquiryKeyRef = useRef('');
+  const lastOverlayPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const projVec = useMemo(() => new THREE.Vector3(), []);
 
   const lightCfg = LIGHTING_PRESETS[lightingPreset];
@@ -322,21 +398,111 @@ function SceneController({
     }
   }, [scene, qualitySpec.envIntensity]);
 
+  // Hybrid CPU-sleep render pacer:
+  // - Pan/zoom/tap (<450ms): rAF capped at 55fps for buttery gesture feedback
+  // - Active motion: setTimeout paced to 30-38fps (12fps while typing, 22fps low/battery)
+  // - Idle / reading dialogue: setTimeout truly sleeps CPU (15fps, or 6fps while keyboard open)
+  useEffect(() => {
+    if (paused) {
+      wakePacerRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    let timerId = 0;
+    let lastInvalidateMs = 0;
+
+    const clearPending = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const now = performance.now();
+      const interacting = now - lastCameraInteractionMsRef.current < 450;
+      if (interacting) {
+        rafId = window.requestAnimationFrame(runFrame);
+        return;
+      }
+      let delayMs: number;
+      if (isKeyboardOpen) {
+        delayMs = world.hasActiveMotion ? 85 : 165;
+      } else if (world.hasActiveMotion) {
+        const targetFps =
+          qualitySpec.targetFps <= 24 || batterySaver
+            ? 22
+            : qualitySpec.id === 'HIGH'
+              ? 38
+              : 30;
+        delayMs = Math.round(1000 / targetFps);
+      } else {
+        delayMs = qualitySpec.targetFps <= 24 || batterySaver ? 75 : 65;
+      }
+      timerId = window.setTimeout(() => {
+        timerId = 0;
+        if (!cancelled) {
+          invalidate();
+          scheduleNext();
+        }
+      }, delayMs);
+    };
+
+    const runFrame = (now: number) => {
+      rafId = 0;
+      if (cancelled) return;
+      if (now - lastInvalidateMs >= 1000 / 55) {
+        lastInvalidateMs = now;
+        invalidate();
+      }
+      scheduleNext();
+    };
+
+    wakePacerRef.current = () => {
+      clearPending();
+      if (!cancelled) {
+        lastInvalidateMs = performance.now();
+        invalidate();
+        scheduleNext();
+      }
+    };
+
+    invalidate();
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      wakePacerRef.current = null;
+      clearPending();
+    };
+  }, [
+    paused,
+    isKeyboardOpen,
+    batterySaver,
+    qualitySpec.targetFps,
+    qualitySpec.id,
+    world,
+    invalidate,
+    lastCameraInteractionMsRef,
+    wakePacerRef,
+  ]);
+
+  useEffect(() => {
+    if (!paused) {
+      invalidate();
+    }
+  }, [paused, lightingPreset, uniformExec, selectedStaffId, qualitySpec, invalidate]);
+
   useFrame((_, rawDt) => {
     if (paused) return;
 
-    const safeDt = Math.min(0.05, Math.max(0, rawDt));
-    const shouldThrottle = qualitySpec.targetFps <= 24 || batterySaver || world.isAllIdle;
-    if (shouldThrottle) {
-      frameAccumRef.current += safeDt;
-      if (frameAccumRef.current < 1 / 24) return;
-      const stepDt = frameAccumRef.current;
-      frameAccumRef.current = 0;
-      world.step(stepDt);
-    } else {
-      frameAccumRef.current = 0;
-      world.step(safeDt);
-    }
+    const safeDt = Math.min(0.08, Math.max(0.001, rawDt));
+    world.step(safeDt);
 
     const visitorKey = world.visitors.map((v) => v.profile.id).join('|');
     if (visitorKey !== lastVisitorKeyRef.current) {
@@ -346,14 +512,24 @@ function SceneController({
 
     // Build discrete list of active floating labels + agent & visitor chat bubbles
     const items: OverlayBadge[] = [];
-    const positions = new Map<string, { x: number; y: number; z: number }>();
+    const positions = new Map<string, { x: number; y: number; z: number; clamp?: boolean }>();
 
     for (const lbl of world.floatingLabels) {
       items.push({ id: lbl.id, text: lbl.text, tone: lbl.tone });
       positions.set(lbl.id, { x: lbl.x, y: lbl.y, z: lbl.z });
     }
     for (const agent of world.agents) {
-      if (agent.chatBubble) {
+      if (agent.dialogueOverlay) {
+        const id = `dlg_${agent.profile.id}`;
+        const tone = agent.dialogueOverlay.kind;
+        items.push({ id, text: agent.dialogueOverlay.text, tone });
+        positions.set(id, {
+          x: agent.x,
+          y: tone === 'DIALOGUE' ? 1.88 : 1.78,
+          z: agent.z,
+          clamp: tone === 'DIALOGUE',
+        });
+      } else if (agent.chatBubble) {
         const id = `bub_${agent.profile.id}`;
         items.push({ id, text: agent.chatBubble, tone: 'BUBBLE' });
         positions.set(id, { x: agent.x, y: 1.72, z: agent.z });
@@ -367,20 +543,55 @@ function SceneController({
       }
     }
 
-    const key = items.map((i) => `${i.id}:${i.text}`).join('|');
+    const inquiry = world.getActiveBossInquiry();
+    const inquiryKey = inquiry ? `${inquiry.staffId}:${inquiry.phase}` : '';
+    if (inquiryKey !== lastInquiryKeyRef.current) {
+      lastInquiryKeyRef.current = inquiryKey;
+      onInquiryUiChange(inquiry);
+    }
+
+    // Project 3D world coords -> 2D screen positions BEFORE notifying React,
+    // so newly mounted overlay nodes receive their exact screen coords on first paint.
+    const prevPosMap = lastOverlayPosRef.current;
+    const screenPosMap = overlayScreenPosRef.current;
+    for (const oldKey of prevPosMap.keys()) {
+      if (!positions.has(oldKey)) {
+        prevPosMap.delete(oldKey);
+      }
+    }
+    for (const oldKey of screenPosMap.keys()) {
+      if (!positions.has(oldKey)) {
+        screenPosMap.delete(oldKey);
+      }
+    }
+    for (const [id, pos] of positions) {
+      projVec.set(pos.x, pos.y, pos.z).project(camera);
+      let sx = (projVec.x * 0.5 + 0.5) * size.width;
+      let sy = (-projVec.y * 0.5 + 0.5) * size.height;
+      if (pos.clamp) {
+        const minX = Math.min(126, size.width * 0.4);
+        const maxX = Math.max(minX, size.width - minX);
+        sx = Math.min(maxX, Math.max(minX, sx));
+        sy = Math.min(Math.max(120, size.height - 148), Math.max(120, sy));
+      }
+      screenPosMap.set(id, { x: sx, y: sy });
+
+      const el = overlayElRefs.current.get(id);
+      if (!el) continue;
+      const needsInitialApply = el.dataset.positioned !== '1';
+      const prev = prevPosMap.get(id);
+      if (!needsInitialApply && prev && Math.abs(sx - prev.x) < 0.5 && Math.abs(sy - prev.y) < 0.5) {
+        continue;
+      }
+      prevPosMap.set(id, { x: sx, y: sy });
+      el.style.transform = formatOverlayTransform(sx, sy);
+      el.dataset.positioned = '1';
+    }
+
+    const key = items.map((i) => `${i.id}:${i.tone}:${i.text}`).join('|');
     if (key !== lastOverlayKeyRef.current) {
       lastOverlayKeyRef.current = key;
       onOverlayListChange(items);
-    }
-
-    // Project 3D world coords -> 2D screen positions imperatively (0 React re-renders!)
-    for (const [id, pos] of positions) {
-      const el = overlayElRefs.current.get(id);
-      if (!el) continue;
-      projVec.set(pos.x, pos.y, pos.z).project(camera);
-      const sx = (projVec.x * 0.5 + 0.5) * size.width;
-      const sy = (-projVec.y * 0.5 + 0.5) * size.height;
-      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
     }
   });
 
@@ -421,27 +632,45 @@ function SceneController({
         color={lightCfg.rimColor}
       />
 
-      {lightCfg.indoorCeilingIntensity > 0 && (
-        <>
-          {roomCeilingCenters.map((room) => (
+      {lightCfg.indoorCeilingIntensity > 0 &&
+        (qualitySpec.id === 'HIGH' ? (
+          <>
+            {roomCeilingCenters.map((room) => (
+              <pointLight
+                key={`ceil_${room.id}`}
+                position={[room.cx, 2.65, room.cz]}
+                color={lightCfg.indoorCeilingColor}
+                intensity={lightCfg.indoorCeilingIntensity}
+                distance={12}
+                decay={1.35}
+              />
+            ))}
             <pointLight
-              key={`ceil_${room.id}`}
-              position={[room.cx, 2.65, room.cz]}
+              position={[0, 2.8, 0]}
               color={lightCfg.indoorCeilingColor}
-              intensity={lightCfg.indoorCeilingIntensity}
-              distance={12}
+              intensity={lightCfg.indoorCorridorIntensity}
+              distance={13}
               decay={1.35}
             />
-          ))}
-          <pointLight
-            position={[0, 2.8, 0]}
-            color={lightCfg.indoorCeilingColor}
-            intensity={lightCfg.indoorCorridorIntensity}
-            distance={13}
-            decay={1.35}
-          />
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            <pointLight
+              position={[0, 2.8, -2.5]}
+              color={lightCfg.indoorCeilingColor}
+              intensity={lightCfg.indoorCeilingIntensity * 1.18}
+              distance={16}
+              decay={1.25}
+            />
+            <pointLight
+              position={[0, 2.8, 2.5]}
+              color={lightCfg.indoorCeilingColor}
+              intensity={lightCfg.indoorCeilingIntensity * 1.18}
+              distance={16}
+              decay={1.25}
+            />
+          </>
+        ))}
 
       <IsometricCameraRig targetRef={cameraTargetRef} />
       <OfficeRoomsMesh
@@ -488,7 +717,12 @@ function SceneController({
   );
 }
 
-export function Office3DStage({ visible, paused }: Office3DStageProps) {
+export const Office3DStage = memo(function Office3DStage({
+  visible,
+  paused,
+  hudContainer = null,
+  isKeyboardOpen: parentKeyboardOpen = false,
+}: Office3DStageProps) {
   const activeCompanyId = useAppStore((s) => s.activeCompanyId);
   const totalSummary = useAppStore((s) => s.totalSummary);
   const companyLevel = useAppStore((s) => s.companyState?.level ?? 1);
@@ -503,6 +737,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setShopSubTab = useAppStore((s) => s.setShopSubTab);
   const setStaffAccessory = useAppStore((s) => s.setStaffAccessory);
+  const buildStaffAssistantSnapshot = useAppStore((s) => s.buildStaffAssistantSnapshot);
+  const recordTransactionFromStaff = useAppStore((s) => s.recordTransactionFromStaff);
+  const removeTransaction = useAppStore((s) => s.removeTransaction);
   const triggerDailyHuddle = useAppStore((s) => s.triggerDailyHuddle);
   const photoMode = useAppStore((s) => s.photoMode);
   const setPhotoMode = useAppStore((s) => s.setPhotoMode);
@@ -512,10 +749,18 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
   const lightingMode = useAppStore((s) => s.settings.lightingMode);
   const cycleLightingMode = useAppStore((s) => s.cycleLightingMode);
   const subscribeSimulationJobs = useAppStore((s) => s.subscribeSimulationJobs);
-  const { t, localizeLevelTitle } = useI18n();
+  const { t, localizeLevelTitle, formatMoney } = useI18n();
+  const { keyboardOffsetPx } = useKeyboardOpen();
 
   const [stageToast, setStageToast] = useState<string | null>(null);
   const stageToastTimerRef = useRef<number | null>(null);
+  const [txToast, setTxToast] = useState<RecordedTxToast | null>(null);
+  const txToastTimerRef = useRef<number | null>(null);
+  const [inquiryUiState, setInquiryUiState] = useState<InquiryUiState | null>(null);
+  const [followUpDraft, setFollowUpDraft] = useState('');
+  const chatHistoriesRef = useRef<Map<string, StaffChatTurn[]>>(new Map());
+  const refusedLastTurnRef = useRef<Map<string, boolean>>(new Map());
+  const activeInquirySeqRef = useRef(0);
 
   const initialTier = resolveOfficeTier(companyLevel, officeModifiers.effectiveMaxStaff);
 
@@ -531,10 +776,13 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     z: 0.4,
     zoom: initialPreset.zoom,
   });
+  const lastCameraInteractionMsRef = useRef(0);
+  const wakePacerRef = useRef<(() => void) | null>(null);
   const prevTierRef = useRef<OfficeExpansionTier>(world.layout.tier);
   const prevCompletedGoalsRef = useRef<Set<string> | null>(null);
   const [, setWorldRevision] = useState(0);
   const overlayElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const overlayScreenPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const [overlayItems, setOverlayItems] = useState<OverlayBadge[]>([]);
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
 
@@ -575,13 +823,37 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     [selectedStaffId, staffStats]
   );
 
+  const selectedStaffMood = useMemo(
+    () => (selectedStaffId ? getOrRollStaffMood(selectedStaffId) : 'NORMAL'),
+    [selectedStaffId]
+  );
+
   useEffect(() => {
     world.setBalances(totalSummary.cashBalance, totalSummary.digitalBalance);
   }, [world, totalSummary.cashBalance, totalSummary.digitalBalance]);
 
   useEffect(() => {
     prevCompletedGoalsRef.current = null;
+    chatHistoriesRef.current.clear();
+    refusedLastTurnRef.current.clear();
+    activeInquirySeqRef.current += 1;
+    const active = world.getActiveBossInquiry();
+    if (active) {
+      world.dismissAgentFromBoss(active.staffId);
+    }
+    setSelectedStaffId(null);
+    setInquiryUiState(null);
+    setFollowUpDraft('');
   }, [activeCompanyId, world]);
+
+  useEffect(() => {
+    world.onBossBubbleShown = () => {
+      soundManager.playBubblePop();
+    };
+    return () => {
+      world.onBossBubbleShown = null;
+    };
+  }, [world]);
 
   useEffect(() => {
     world.setSavingGoals(savingGoals);
@@ -645,6 +917,8 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     pointersRef.current.set(e.pointerId, nextPt);
 
     if (pointersRef.current.size === 1) {
+      lastCameraInteractionMsRef.current = performance.now();
+      wakePacerRef.current?.();
       const dx = nextPt.x - prev.x;
       const dy = nextPt.y - prev.y;
       pointerTravelRef.current += Math.hypot(dx, dy);
@@ -655,6 +929,8 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       cameraTargetRef.current.x = Math.min(panBounds.panMaxX, Math.max(-panBounds.panMaxX, nextX));
       cameraTargetRef.current.z = Math.min(panBounds.panMaxZ, Math.max(-panBounds.panMaxZ, nextZ));
     } else if (pointersRef.current.size === 2 && pinchDistRef.current !== null) {
+      lastCameraInteractionMsRef.current = performance.now();
+      wakePacerRef.current?.();
       pointerTravelRef.current += 20;
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -674,15 +950,254 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     }
   };
 
-  const handleSelectStaff = useCallback((staffId: string) => {
-    if (pointerTravelRef.current > 10) return;
-    setSelectedStaffId((prev) => (prev === staffId ? null : staffId));
+  const focusCameraOnAgent = useCallback(
+    (staffId: string, liftMode: 'none' | 'compact' | 'tall' = 'tall') => {
+      const agent = world.agents.find((a) => a.profile.id === staffId);
+      if (!agent) return;
+      const panBounds = getCameraPresetForTier(world.layout.tier);
+      const liftOffset = liftMode === 'tall' ? 1.55 : liftMode === 'compact' ? 0.95 : 0.45;
+      cameraTargetRef.current.x = Math.min(
+        panBounds.panMaxX,
+        Math.max(-panBounds.panMaxX, agent.x + liftOffset)
+      );
+      cameraTargetRef.current.z = Math.min(
+        panBounds.panMaxZ,
+        Math.max(-panBounds.panMaxZ, agent.z + liftOffset)
+      );
+      lastCameraInteractionMsRef.current = performance.now();
+      wakePacerRef.current?.();
+    },
+    [world]
+  );
+
+  useEffect(() => {
+    if (
+      inquiryUiState &&
+      (inquiryUiState.phase === 'REPORTING' || inquiryUiState.phase === 'FOLLOW_UP')
+    ) {
+      focusCameraOnAgent(inquiryUiState.staffId, 'tall');
+    }
+  }, [inquiryUiState, focusCameraOnAgent]);
+
+  useEffect(() => {
+    if (selectedStaffId && parentKeyboardOpen) {
+      focusCameraOnAgent(selectedStaffId, 'tall');
+    }
+  }, [selectedStaffId, parentKeyboardOpen, focusCameraOnAgent]);
+
+  const handleSelectStaff = useCallback(
+    (staffId: string) => {
+      if (pointerTravelRef.current > 10) return;
+      const current = world.getActiveBossInquiry();
+      if (current?.staffId === staffId && current.phase === 'SUMMONED') {
+        world.dismissAgentFromBoss(staffId);
+        setSelectedStaffId(null);
+        return;
+      }
+      soundManager.playHeadBoop();
+      world.summonAgentForBoss(staffId);
+      focusCameraOnAgent(staffId, 'compact');
+      setSelectedStaffId(staffId);
+    },
+    [world, focusCameraOnAgent]
+  );
+
+  const showTxUndoToast = useCallback((toast: RecordedTxToast) => {
+    setTxToast(toast);
+    if (txToastTimerRef.current !== null) {
+      window.clearTimeout(txToastTimerRef.current);
+    }
+    txToastTimerRef.current = window.setTimeout(() => {
+      setTxToast(null);
+    }, 4500);
   }, []);
+
+  const handleAskStaff = useCallback(
+    async (staffId: string, rawQuestion: string) => {
+      const question = rawQuestion.trim();
+      if (!question) return;
+
+      // Dismiss mobile keyboard & close popover so the user can watch the 3D errand run
+      if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      setSelectedStaffId(null);
+      setFollowUpDraft('');
+
+      const storeState = useAppStore.getState();
+      const language = storeState.settings.language;
+      const currency = storeState.settings.currency;
+      const mood = getOrRollStaffMood(staffId);
+      const profile = STAFF_ROSTER.find((p) => p.id === staffId);
+      const staffName = profile?.name ?? staffId;
+      const department = profile?.department ?? 'ACCOUNTING';
+
+      const route = classifyMessageRouting(question);
+
+      // Layer 1: instant local dismissal check (0ms, 0 API tokens, no running!)
+      if (route === 'INSTANT_DISMISS') {
+        const instant = buildInstantDismissalReply(staffId, mood, language);
+        world.dismissAgentFromBoss(staffId, instant.bubbles[0]);
+        refusedLastTurnRef.current.set(staffId, false);
+        lastCameraInteractionMsRef.current = performance.now();
+        wakePacerRef.current?.();
+        return;
+      }
+
+      const seq = (activeInquirySeqRef.current += 1);
+      lastCameraInteractionMsRef.current = performance.now();
+      wakePacerRef.current?.();
+      if (route === 'QUICK_CHAT') {
+        world.startAgentThinkingInPlace(staffId);
+      } else {
+        const rooms = suggestInvestigationRooms(question);
+        world.startAgentInvestigation(staffId, rooms);
+      }
+
+      const wasRefusedLastTurn = refusedLastTurnRef.current.get(staffId) ?? false;
+      const refuseAllowed = shouldAllowPlayfulRefusal({
+        staffId,
+        mood,
+        question,
+        wasRefusedLastTurn,
+      });
+
+      try {
+        const snapshot = await buildStaffAssistantSnapshot(
+          question,
+          route === 'QUICK_CHAT' ? { lightOnly: true } : undefined
+        );
+        const aiConfig = loadGeminiAiConfig();
+        const history = chatHistoriesRef.current.get(staffId) ?? [];
+
+        const reply = await askStaffAssistantAi({
+          config: aiConfig,
+          staffId,
+          staffName,
+          department,
+          mood,
+          refuseAllowed,
+          question,
+          snapshot,
+          history,
+          currency,
+          language,
+        });
+
+        // Guard against stale async completion if user switched company or tapped someone else
+        if (activeInquirySeqRef.current !== seq) return;
+
+        refusedLastTurnRef.current.set(staffId, reply.refused);
+        chatHistoriesRef.current.set(
+          staffId,
+          [
+            ...history,
+            { role: 'boss' as const, text: question },
+            { role: 'staff' as const, text: reply.bubbles.join(' ') },
+          ].slice(-8)
+        );
+
+        const pendingJobs: OfficeJobEvent[] = [];
+        const createdTxIds: string[] = [];
+        let lastSummary = '';
+
+        for (const proposed of reply.transactionsToCreate) {
+          try {
+            const { tx, job } = await recordTransactionFromStaff(
+              {
+                type: proposed.type,
+                amount: proposed.amount,
+                categoryId: proposed.categoryId,
+                accountId: proposed.accountId,
+                toAccountId: proposed.toAccountId,
+                txDate: proposed.txDate,
+                note: proposed.note,
+              },
+              staffId
+            );
+            createdTxIds.push(tx.id);
+            pendingJobs.push(job);
+            lastSummary = t('staff.ask.txRecordedToast', {
+              amount: formatMoney(tx.amount),
+              category: tx.categoryName ?? (tx.type === 'TRANSFER' ? '⇄' : ''),
+            });
+          } catch {
+            // Skip invalid item safely
+          }
+        }
+
+        if (createdTxIds.length > 0 && lastSummary) {
+          showTxUndoToast({
+            txIds: createdTxIds,
+            label:
+              createdTxIds.length > 1
+                ? `${lastSummary} (+${createdTxIds.length - 1})`
+                : lastSummary,
+          });
+        }
+
+        const immediate =
+          route === 'QUICK_CHAT' ||
+          reply.refused ||
+          reply.intent === 'DISMISS' ||
+          reply.intent === 'CHITCHAT';
+
+        world.deliverAgentReport(staffId, {
+          bubbles: reply.bubbles,
+          followUp: reply.followUp,
+          dismissAfter: reply.dismissAfter,
+          refused: reply.refused,
+          immediate,
+          pendingJobs,
+        });
+      } catch {
+        if (activeInquirySeqRef.current !== seq) return;
+        world.deliverAgentReport(staffId, {
+          bubbles: ['Ôi lỗi mạng xíu rồi sếp ơi, thử hỏi lại em nhé! 😅'],
+          followUp: 'Sếp còn muốn em thử lại câu nào không ạ? 🙂',
+          dismissAfter: false,
+          refused: false,
+        });
+      }
+    },
+    [world, buildStaffAssistantSnapshot, recordTransactionFromStaff, showTxUndoToast, t, formatMoney]
+  );
+
+  const handleDismissFollowUp = useCallback(() => {
+    if (!inquiryUiState) return;
+    const storeState = useAppStore.getState();
+    const mood = getOrRollStaffMood(inquiryUiState.staffId);
+    const instant = buildInstantDismissalReply(
+      inquiryUiState.staffId,
+      mood,
+      storeState.settings.language
+    );
+    world.dismissAgentFromBoss(inquiryUiState.staffId, instant.bubbles[0]);
+    setFollowUpDraft('');
+  }, [inquiryUiState, world]);
+
+  const handleUndoRecordedTx = useCallback(async () => {
+    if (!txToast) return;
+    const ids = txToast.txIds;
+    setTxToast(null);
+    if (txToastTimerRef.current !== null) {
+      window.clearTimeout(txToastTimerRef.current);
+    }
+    for (const id of ids) {
+      try {
+        await removeTransaction(id);
+      } catch {
+        // ignore if already removed
+      }
+    }
+  }, [txToast, removeTransaction]);
 
   const handleContextLost = useCallback(() => {}, []);
   const handleContextRestored = useCallback(() => setContextRev((r) => r + 1), []);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    lastCameraInteractionMsRef.current = performance.now();
+    wakePacerRef.current?.();
     cameraTargetRef.current.zoom = Math.min(
       56,
       Math.max(14, cameraTargetRef.current.zoom - e.deltaY * 0.025)
@@ -693,6 +1208,9 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
     return () => {
       if (stageToastTimerRef.current !== null) {
         window.clearTimeout(stageToastTimerRef.current);
+      }
+      if (txToastTimerRef.current !== null) {
+        window.clearTimeout(txToastTimerRef.current);
       }
     };
   }, []);
@@ -781,7 +1299,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       >
         <Canvas
           key={`office-canvas-${appliedShadowMode ? 'shadow' : 'noshadow'}-${contextRev}`}
-          frameloop={visible && !paused ? 'always' : 'never'}
+          frameloop={visible && !paused ? 'demand' : 'never'}
           orthographic
           shadows={appliedShadowMode}
           dpr={qualitySpec.dpr}
@@ -796,6 +1314,10 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           className="h-full w-full"
           onPointerMissed={() => {
             if (pointerTravelRef.current < 10) {
+              const active = world.getActiveBossInquiry();
+              if (active && active.phase === 'SUMMONED') {
+                world.dismissAgentFromBoss(active.staffId);
+              }
               setSelectedStaffId(null);
             }
           }}
@@ -803,19 +1325,24 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           <SceneController
             world={world}
             paused={paused}
+            isKeyboardOpen={parentKeyboardOpen || keyboardOffsetPx > 0}
             batterySaver={batterySaver}
             qualitySpec={qualitySpec}
             dynamicShadows={appliedShadowMode}
             uniformExec={officeModifiers.equippedItemIds.includes('item_uniform_exec')}
             lightingPreset={effectiveLighting}
-            selectedStaffId={selectedStaffId}
+            selectedStaffId={selectedStaffId ?? inquiryUiState?.staffId ?? null}
             customAccessoryMap={customAccessoryMap}
             onSelectStaff={handleSelectStaff}
             onContextLost={handleContextLost}
             onContextRestored={handleContextRestored}
             cameraTargetRef={cameraTargetRef}
+            lastCameraInteractionMsRef={lastCameraInteractionMsRef}
+            wakePacerRef={wakePacerRef}
             overlayElRefs={overlayElRefs}
+            overlayScreenPosRef={overlayScreenPosRef}
             onOverlayListChange={setOverlayItems}
+            onInquiryUiChange={setInquiryUiState}
           />
         </Canvas>
       </WebGlErrorBoundary>
@@ -824,6 +1351,72 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
       {visible && !photoMode && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {overlayItems.map((item) => {
+            if (item.tone === 'QUESTION_MARK') {
+              return (
+                <div
+                  key={item.id}
+                  ref={(el) =>
+                    bindOverlayElementRef(
+                      item.id,
+                      el,
+                      overlayElRefs.current,
+                      overlayScreenPosRef.current
+                    )
+                  }
+                  style={{ transform: HIDDEN_OVERLAY_TRANSFORM }}
+                  className="mlc-bubble-pop absolute left-0 top-0 whitespace-nowrap rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-black tracking-wider text-slate-900 shadow-lg ring-2 ring-white"
+                >
+                  {item.text}
+                </div>
+              );
+            }
+
+            if (item.tone === 'DIALOGUE') {
+              return (
+                <div
+                  key={item.id}
+                  ref={(el) =>
+                    bindOverlayElementRef(
+                      item.id,
+                      el,
+                      overlayElRefs.current,
+                      overlayScreenPosRef.current
+                    )
+                  }
+                  style={{ transform: HIDDEN_OVERLAY_TRANSFORM }}
+                  className="absolute left-0 top-0 z-10"
+                >
+                  <div
+                    key={item.text}
+                    className="mlc-bubble-pop relative w-max max-w-[236px] whitespace-normal rounded-2xl bg-white/95 px-3 py-2 text-center text-xs font-bold leading-snug text-slate-900 shadow-xl ring-2 ring-indigo-200/90"
+                  >
+                    <span>{item.text}</span>
+                    <span className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 rounded-br-sm border-b-2 border-r-2 border-indigo-200 bg-white" />
+                  </div>
+                </div>
+              );
+            }
+
+            if (item.tone === 'STATUS') {
+              return (
+                <div
+                  key={item.id}
+                  ref={(el) =>
+                    bindOverlayElementRef(
+                      item.id,
+                      el,
+                      overlayElRefs.current,
+                      overlayScreenPosRef.current
+                    )
+                  }
+                  style={{ transform: HIDDEN_OVERLAY_TRANSFORM }}
+                  className="absolute left-0 top-0 whitespace-nowrap rounded-full bg-indigo-600/95 px-2.5 py-0.5 text-[11px] font-bold text-white shadow-md ring-1 ring-white/80"
+                >
+                  {item.text}
+                </div>
+              );
+            }
+
             const badgeStyle =
               item.tone === 'INCOME'
                 ? 'bg-emerald-600 text-white shadow-md'
@@ -835,10 +1428,15 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
             return (
               <div
                 key={item.id}
-                ref={(el) => {
-                  if (el) overlayElRefs.current.set(item.id, el);
-                  else overlayElRefs.current.delete(item.id);
-                }}
+                ref={(el) =>
+                  bindOverlayElementRef(
+                    item.id,
+                    el,
+                    overlayElRefs.current,
+                    overlayScreenPosRef.current
+                  )
+                }
+                style={{ transform: HIDDEN_OVERLAY_TRANSFORM }}
                 className={`absolute left-0 top-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeStyle}`}
               >
                 {item.text}
@@ -848,13 +1446,15 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
         </div>
       )}
 
-      {visible && (photoMode ? (
+      {visible &&
+        (() => {
+          const hudChrome = photoMode ? (
         <button
           type="button"
           onPointerDown={stopTouch}
           onClick={() => setPhotoMode(false)}
           aria-label={t('office.exitPhotoModeAria')}
-          className="pointer-events-auto absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-3 py-1.5 text-xs font-bold text-white shadow-md ring-1 ring-white/25 backdrop-blur-md active:scale-95"
+          className="pointer-events-auto absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-white shadow-md ring-1 ring-white/25 active:scale-95"
         >
           <EyeOff className="h-3.5 w-3.5" />
           <span>{t('office.exitPhotoMode')}</span>
@@ -865,7 +1465,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           <div className="pointer-events-none absolute inset-x-3 top-1.5 flex items-center justify-between gap-2">
             <div
               onPointerDown={stopTouch}
-              className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white backdrop-blur-sm"
+              className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full border-b-2 border-blue-200 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-slate-700 shadow-sm ring-1 ring-white"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
               <span className="truncate">
@@ -891,7 +1491,7 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                 )}
               </button>
 
-              <div className="inline-flex items-center divide-x divide-slate-200/80 rounded-full border-b-2 border-slate-200 bg-white/95 shadow-sm ring-1 ring-slate-100 backdrop-blur-sm">
+              <div className="inline-flex items-center divide-x divide-slate-200/80 rounded-full border-b-2 border-slate-200 bg-white/95 shadow-sm ring-1 ring-slate-100">
                 <button
                   type="button"
                   onClick={() => void handleCycleLighting()}
@@ -909,6 +1509,8 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
                 <button
                   type="button"
                   onClick={() => {
+                    const active = world.getActiveBossInquiry();
+                    if (active) world.dismissAgentFromBoss(active.staffId);
                     setSelectedStaffId(null);
                     setPhotoMode(true);
                   }}
@@ -922,8 +1524,25 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           </div>
 
           {stageToast && (
-            <div className="pointer-events-none absolute left-1/2 top-11 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-emerald-300 backdrop-blur-sm">
+            <div className="pointer-events-none absolute left-1/2 top-11 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-emerald-300">
               {stageToast}
+            </div>
+          )}
+
+          {txToast && (
+            <div
+              onPointerDown={stopTouch}
+              className="pointer-events-auto absolute left-1/2 top-11 z-30 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-900/92 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg ring-1 ring-white/20"
+            >
+              <span>{txToast.label}</span>
+              <button
+                type="button"
+                onClick={() => void handleUndoRecordedTx()}
+                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-bold text-amber-300 active:scale-95"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t('staff.ask.undo')}</span>
+              </button>
             </div>
           )}
 
@@ -931,32 +1550,105 @@ export function Office3DStage({ visible, paused }: Office3DStageProps) {
           {selectedStaff && (
             <StaffProfilePopover
               staff={selectedStaff}
+              mood={selectedStaffMood}
               hideBalance={hideBalance}
               vipUnlocked={vipUnlocked}
+              hasAiKey={Boolean(getProviderApiKey(loadGeminiAiConfig()))}
+              keyboardOpen={parentKeyboardOpen}
+              bottomOffsetPx={keyboardOffsetPx > 0 ? keyboardOffsetPx + 8 : undefined}
+              onAskStaff={(q) => void handleAskStaff(selectedStaff.staffId, q)}
+              onOpenAiSettings={() => {
+                const active = world.getActiveBossInquiry();
+                if (active) world.dismissAgentFromBoss(active.staffId);
+                setSelectedStaffId(null);
+                void setActiveTab('SETTINGS');
+              }}
               onSelectAccessory={setStaffAccessory}
               onOpenShop={() => {
+                const active = world.getActiveBossInquiry();
+                if (active) world.dismissAgentFromBoss(active.staffId);
                 setShopSubTab('SHOP');
                 setSelectedStaffId(null);
                 void setActiveTab('SHOP');
               }}
-              onClose={() => setSelectedStaffId(null)}
+              onClose={() => {
+                const active = world.getActiveBossInquiry();
+                if (active && active.phase === 'SUMMONED') {
+                  world.dismissAgentFromBoss(active.staffId);
+                }
+                setSelectedStaffId(null);
+              }}
             />
           )}
 
-          {/* Bottom Hint */}
-          {!selectedStaff && (
+          {/* Compact Follow-Up Chat Bar while Staff waits for Boss reply */}
+          {!selectedStaff && inquiryUiState?.phase === 'FOLLOW_UP' && (
             <div
-              className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-medium ring-1 backdrop-blur-sm ${
+              onPointerDown={stopTouch}
+              data-testid="staff-followup-bar"
+              style={
+                keyboardOffsetPx > 0
+                  ? { bottom: `${keyboardOffsetPx + 10}px` }
+                  : parentKeyboardOpen
+                    ? { bottom: 'calc(var(--mlc-ime-bottom, 0px) + 10px)' }
+                    : undefined
+              }
+              className="pointer-events-auto absolute inset-x-3 bottom-4 z-20 rounded-2xl bg-white/95 p-2 shadow-xl ring-1 ring-indigo-200"
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskStaff(inquiryUiState.staffId, followUpDraft);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <span className="shrink-0 rounded-xl bg-indigo-100 px-2 py-1 text-[10px] font-extrabold text-indigo-700">
+                  {STAFF_ROSTER.find((p) => p.id === inquiryUiState.staffId)?.name ?? 'AI'}
+                </span>
+                <input
+                  type="text"
+                  value={followUpDraft}
+                  onChange={(e) => setFollowUpDraft(e.target.value)}
+                  onFocus={() => world.setBossInputFocused(inquiryUiState.staffId, true)}
+                  onBlur={() => world.setBossInputFocused(inquiryUiState.staffId, false)}
+                  placeholder={t('staff.ask.followUpPlaceholder')}
+                  className="min-w-0 flex-1 rounded-xl bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 ring-1 ring-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!followUpDraft.trim()}
+                  aria-label={t('staff.ask.send')}
+                  className="inline-flex shrink-0 items-center justify-center rounded-xl bg-indigo-600 p-1.5 text-white active:scale-95 disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissFollowUp}
+                  className="shrink-0 whitespace-nowrap rounded-xl bg-slate-100 px-2 py-1.5 text-[10px] font-bold text-slate-700 active:scale-95"
+                >
+                  {t('staff.ask.dismissBtn')}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Bottom Hint */}
+          {!selectedStaff && inquiryUiState?.phase !== 'FOLLOW_UP' && (
+            <div
+              className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-medium ring-1 ${
                 lightCfg.isDarkTheme
-                  ? 'bg-slate-900/75 text-slate-200 ring-slate-700/80'
-                  : 'bg-white/80 text-slate-500 ring-slate-200/70'
+                  ? 'bg-slate-900/90 text-slate-200 ring-slate-700/80'
+                  : 'bg-white/95 text-slate-500 ring-slate-200/70'
               }`}
             >
               {t('office.bottomHint')}
             </div>
           )}
         </>
-      ))}
+      );
+          return hudContainer ? createPortal(hudChrome, hudContainer) : hudChrome;
+        })()}
     </section>
   );
-}
+});

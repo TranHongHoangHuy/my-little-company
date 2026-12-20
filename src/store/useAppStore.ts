@@ -25,6 +25,8 @@ import { SavingGoalService } from '../domain/savingGoalService';
 import { SettingsService } from '../domain/settingsService';
 import { ShopService, computeOfficeModifiersFromItems } from '../domain/shopService';
 import { SimulationBus } from '../domain/simulationBus';
+import { mapTransactionToOfficeJob } from '../domain/simulationMapper';
+import { StaffAssistantDataService } from '../domain/staffAssistantDataService';
 import { StaffStatsService } from '../domain/staffStatsService';
 import {
   getDefaultCurrencyForLanguage,
@@ -130,12 +132,18 @@ export function createAppStore() {
       const progression = new CompanyProgressionService(db.driver);
       const bus = simulationBus;
       const savingGoals = new SavingGoalService(db.driver, accounts, progression, bus);
+      const debts = new DebtService(db.driver, progression, bus);
       const staffStats = new StaffStatsService(db.driver);
+      const staffAssistantData = new StaffAssistantDataService({
+        driver: db.driver,
+        accounts,
+        debts,
+        categories: categoryService,
+      });
       const ledger = new LedgerService(db.driver, progression, bus, staffStats);
       const recurring = new RecurringService(db.driver, ledger);
       const reports = new ReportService(db.driver);
       const budgets = new BudgetService(db.driver);
-      const debts = new DebtService(db.driver, progression, bus);
       const cfo = new CfoInsightService(db.driver, accounts);
       const shop = new ShopService(db.driver, progression);
       const quests = new QuestService(db.driver, progression);
@@ -159,6 +167,7 @@ export function createAppStore() {
         quests,
         achievements,
         staffStats,
+        staffAssistantData,
         backup,
         pin,
         settings,
@@ -653,6 +662,33 @@ export function createAppStore() {
           soundManager.playLevelUp();
         }
         return saved;
+      },
+
+      recordTransactionFromStaff: async (input, staffId) => {
+        const svc = requireServices();
+        const prevLevel = get().companyState?.level ?? 1;
+        const saved = await svc.ledger.createTransaction(input, {
+          preferredStaffId: staffId,
+          suppressSimulationEmit: true,
+        });
+
+        if (input.type === 'INCOME') soundManager.playCoinIn();
+        else if (input.type === 'EXPENSE') soundManager.playPaperOut();
+        else soundManager.playStamp();
+
+        await loadAllData();
+
+        const nextLevel = get().companyState?.level ?? 1;
+        if (nextLevel > prevLevel) {
+          soundManager.playLevelUp();
+        }
+        const job = mapTransactionToOfficeJob(saved, staffId);
+        return { tx: saved, job };
+      },
+
+      buildStaffAssistantSnapshot: async (question, options) => {
+        const svc = requireServices();
+        return svc.staffAssistantData.buildContextSnapshot(question, getTodayIsoDate(), options);
       },
 
       removeTransaction: async (id) => {

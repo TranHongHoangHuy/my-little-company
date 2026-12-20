@@ -14,7 +14,10 @@ export function getAnimationTier(amount: number): AnimationTier {
   return 'LARGE';
 }
 
-export function mapTransactionToOfficeJob(tx: TransactionRecord): OfficeJobEvent {
+export function mapTransactionToOfficeJob(
+  tx: TransactionRecord,
+  preferredStaffId?: string
+): OfficeJobEvent {
   const tier = getAnimationTier(tx.amount);
 
   let carryVisual: CarryVisual = 'DIGITAL_DOC';
@@ -68,6 +71,7 @@ export function mapTransactionToOfficeJob(tx: TransactionRecord): OfficeJobEvent
     route,
     floatingText,
     ...(tx.type === 'INCOME' ? { visitorKind: 'CLIENT' as const } : {}),
+    ...(preferredStaffId ? { preferredStaffId } : {}),
     createdAt: Date.now(),
   };
 }

@@ -64,6 +64,60 @@ interface ActiveJobExecution {
   waypoints: Vec2[];
 }
 
+export const BOSS_CAMERA_YAW = Math.PI / 4;
+
+export type BossInquiryPhase =
+  | 'SUMMONED'
+  | 'THINKING'
+  | 'INVESTIGATING'
+  | 'RETURNING_TO_REPORT'
+  | 'REPORTING'
+  | 'FOLLOW_UP'
+  | 'FAREWELL';
+
+export interface DialogueOverlayState {
+  text: string;
+  kind: 'QUESTION_MARK' | 'DIALOGUE' | 'STATUS';
+}
+
+interface BossErrandStop {
+  room: RoomId;
+  target: Vec2;
+  facingY: number;
+  statusLabel: string;
+  colleagueId?: string;
+}
+
+interface BossPendingReport {
+  bubbles: string[];
+  followUp: string | null;
+  dismissAfter: boolean;
+  refused: boolean;
+  pendingJobs: OfficeJobEvent[];
+}
+
+export interface BossInquiryRuntime {
+  phase: BossInquiryPhase;
+  reportAnchor: Vec2;
+  stops: BossErrandStop[];
+  stopIndex: number;
+  waypoints: Vec2[];
+  atStop: boolean;
+  stopTimer: number;
+  stopsCompleted: number;
+  pendingReport: BossPendingReport | null;
+  bubbleQueue: string[];
+  bubbleIndex: number;
+  bubbleTimer: number;
+  inBubbleGap: boolean;
+  followUpText: string | null;
+  followUpTimer: number;
+  inputFocused: boolean;
+  farewellTimer: number;
+  dismissAfterReport: boolean;
+  pendingJobsAfterReport: OfficeJobEvent[];
+}
+
 export interface AgentSnapshot {
   profile: StaffProfile;
   x: number;
@@ -94,6 +148,10 @@ export interface AgentSnapshot {
   huddleSlot?: ActionSlot | null;
   stuckTimer: number;
   repathCooldown: number;
+  boopTimer: number;
+  dialogueOverlay: DialogueOverlayState | null;
+  bossInquiry: BossInquiryRuntime | null;
+  postJobFollowUp: { text: string } | null;
 }
 
 export interface VisitorAgent extends AgentSnapshot {
@@ -199,6 +257,7 @@ export class OfficeSimulationWorld {
   public goalVisuals: Array<{ id: string; progressRatio: number; color: string; completed: boolean }> =
     [];
   public customAccessories = new Map<string, StaffAccessory>();
+  public onBossBubbleShown: ((staffId: string, text: string) => void) | null = null;
 
   private maxStaff = 5;
   private rngState = 1337;
@@ -253,6 +312,10 @@ export class OfficeSimulationWorld {
       huddleSlot: null,
       stuckTimer: 0,
       repathCooldown: 0,
+      boopTimer: 0,
+      dialogueOverlay: null,
+      bossInquiry: null,
+      postJobFollowUp: null,
     };
   }
 
@@ -574,6 +637,10 @@ export class OfficeSimulationWorld {
       huddleSlot: null,
       stuckTimer: 0,
       repathCooldown: 0,
+      boopTimer: 0,
+      dialogueOverlay: null,
+      bossInquiry: null,
+      postJobFollowUp: null,
       visitorKind: kind,
       visitorPhase: 'ARRIVING',
       visitorTimer: 0,
@@ -630,7 +697,9 @@ export class OfficeSimulationWorld {
       (a) =>
         a.idleMode === 'GO_HUDDLE' ||
         a.idleMode === 'HUDDLING' ||
-        a.idleMode === 'CELEBRATING'
+        a.idleMode === 'CELEBRATING' ||
+        a.bossInquiry !== null ||
+        a.boopTimer > 0
     );
     return (
       this.pendingQueue.length === 0 &&
@@ -641,6 +710,31 @@ export class OfficeSimulationWorld {
       this.sparkleBursts.length === 0 &&
       this.vaultBounceAmplitude < 0.01 &&
       this.treasuryPulse < 0.01
+    );
+  }
+
+  get hasActiveMotion(): boolean {
+    if (
+      this.pendingQueue.length > 0 ||
+      this.activeJobCount > 0 ||
+      this.visitors.length > 0 ||
+      this.floatingLabels.length > 0 ||
+      this.sparkleBursts.length > 0 ||
+      this.vaultBounceAmplitude >= 0.01 ||
+      this.treasuryPulse >= 0.01
+    ) {
+      return true;
+    }
+    return this.agents.some(
+      (a) =>
+        a.boopTimer > 0 ||
+        a.idleMode === 'GO_HOME' ||
+        a.idleMode === 'GO_BREAK' ||
+        a.idleMode === 'GO_HUDDLE' ||
+        a.idleMode === 'HUDDLING' ||
+        a.idleMode === 'CELEBRATING' ||
+        a.bossInquiry?.phase === 'INVESTIGATING' ||
+        a.bossInquiry?.phase === 'RETURNING_TO_REPORT'
     );
   }
 
@@ -723,12 +817,22 @@ export class OfficeSimulationWorld {
   }
 
   private findBestIdleAgent(event: OfficeJobEvent): AgentSnapshot | null {
+    if (event.preferredStaffId) {
+      const preferred = this.agents.find(
+        (a) =>
+          a.profile.id === event.preferredStaffId &&
+          a.activeJob === null &&
+          a.bossInquiry === null
+      );
+      if (preferred) return preferred;
+    }
+
     const firstRoom = event.route[0];
     let best: AgentSnapshot | null = null;
     let bestScore = Infinity;
 
     for (const agent of this.agents) {
-      if (agent.activeJob !== null) continue;
+      if (agent.activeJob !== null || agent.bossInquiry !== null) continue;
       const targetPos = this.layout.nodes[roomToStation(firstRoom)];
       const dist = Math.hypot(agent.x - targetPos.x, agent.z - targetPos.z);
       const deptBonus = agent.profile.department === firstRoom ? -2.0 : 0;
@@ -739,6 +843,561 @@ export class OfficeSimulationWorld {
       }
     }
     return best;
+  }
+
+  public getActiveBossInquiry(): { staffId: string; phase: BossInquiryPhase } | null {
+    const found = this.agents.find((a) => a.bossInquiry !== null);
+    if (!found || !found.bossInquiry) return null;
+    return { staffId: found.profile.id, phase: found.bossInquiry.phase };
+  }
+
+  public summonAgentForBoss(staffId: string): boolean {
+    const idx = this.agents.findIndex((a) => a.profile.id === staffId);
+    if (idx === -1) return false;
+
+    // Release any other currently summoned agent cleanly
+    for (let i = 0; i < this.agents.length; i++) {
+      if (i !== idx && this.agents[i].bossInquiry) {
+        this.clearBossInquiryAndSendHome(this.agents[i], i);
+      }
+    }
+
+    const agent = this.agents[idx];
+    // Preserve any active job by pushing it back to pendingQueue for a colleague
+    if (agent.activeJob) {
+      this.pendingQueue.unshift(agent.activeJob.event);
+      agent.activeJob = null;
+      agent.carriedItem = null;
+      agent.carryStacks = 0;
+      agent.approvalProgress = null;
+    }
+    this.releaseAgentReservations(agent);
+    agent.chatBubble = null;
+    agent.postJobFollowUp = null;
+    agent.stuckTimer = 0;
+    agent.boopTimer = 0.28;
+    agent.rotationY = BOSS_CAMERA_YAW;
+    agent.animState = 'LOOK_UP_BOSS';
+    agent.dialogueOverlay = { text: '???', kind: 'QUESTION_MARK' };
+
+    const ws = this.getWorkstationForAgent(idx);
+    const wasAtDesk = agent.idleMode === 'AT_DESK';
+    let standPos: Vec2 = { x: agent.x, z: agent.z };
+    if (wasAtDesk && Math.hypot(agent.x - ws.seatPos.x, agent.z - ws.seatPos.z) < 0.35) {
+      const corridor = this.layout.nodes.CORRIDOR_CENTER;
+      const dx = corridor.x - agent.x;
+      const dz = corridor.z - agent.z;
+      const len = Math.hypot(dx, dz) || 1;
+      standPos = {
+        x: agent.x + (dx / len) * 0.42,
+        z: agent.z + (dz / len) * 0.42,
+      };
+    }
+    const safeAnchor = resolveObstacleCollisions(
+      standPos,
+      this.layout.obstacles,
+      this.layout.walkableBounds,
+      0.22
+    );
+    if (wasAtDesk) {
+      agent.x = safeAnchor.x;
+      agent.z = safeAnchor.z;
+    }
+
+    agent.bossInquiry = {
+      phase: 'SUMMONED',
+      reportAnchor: safeAnchor,
+      stops: [],
+      stopIndex: 0,
+      waypoints: [],
+      atStop: false,
+      stopTimer: 0,
+      stopsCompleted: 0,
+      pendingReport: null,
+      bubbleQueue: [],
+      bubbleIndex: 0,
+      bubbleTimer: 0,
+      inBubbleGap: false,
+      followUpText: null,
+      followUpTimer: 15,
+      inputFocused: false,
+      farewellTimer: 0,
+      dismissAfterReport: false,
+      pendingJobsAfterReport: [],
+    };
+    return true;
+  }
+
+  private buildErrandStops(agent: AgentSnapshot, rooms: RoomId[]): BossErrandStop[] {
+    const cleanRooms: RoomId[] =
+      rooms.length > 0 ? rooms : ['ACCOUNTING', 'TREASURY', 'RECEPTION'];
+    const labels: Record<RoomId, string> = {
+      RECEPTION: '💬 Hỏi lễ tân...',
+      ACCOUNTING: '📊 Đang tra sổ...',
+      TREASURY: '💻 Check ngân khố...',
+      VAULT: '🔐 Kiểm kho két...',
+      EXIT: '🏃 Chạy kiểm tra...',
+    };
+    const stops: BossErrandStop[] = [];
+    for (const room of cleanRooms) {
+      if (room === 'EXIT') continue;
+      const station = roomToStation(room);
+      const slots = this.layout.jobStationSlots[station];
+      const slot = slots[0];
+      if (!slot) continue;
+      const colleague = this.agents.find(
+        (other) =>
+          other.profile.id !== agent.profile.id &&
+          other.profile.department === room &&
+          other.bossInquiry === null &&
+          other.activeJob === null
+      );
+      stops.push({
+        room,
+        target: { x: slot.x, z: slot.z },
+        facingY: slot.facingY,
+        statusLabel: colleague ? `💬 Hỏi ${colleague.profile.name}...` : labels[room],
+        colleagueId: colleague?.profile.id,
+      });
+    }
+    if (stops.length === 0) {
+      const acc = this.layout.jobStationSlots.ACCOUNTING_DESK[0];
+      stops.push({
+        room: 'ACCOUNTING',
+        target: { x: acc.x, z: acc.z },
+        facingY: acc.facingY,
+        statusLabel: '📊 Đang tra sổ...',
+      });
+    }
+    return stops;
+  }
+
+  public startAgentInvestigation(staffId: string, targetRooms: RoomId[]): void {
+    const idx = this.agents.findIndex((a) => a.profile.id === staffId);
+    if (idx === -1) return;
+    if (!this.agents[idx].bossInquiry) {
+      this.summonAgentForBoss(staffId);
+    }
+    const agent = this.agents[idx];
+    const inq = agent.bossInquiry!;
+    const stops = this.buildErrandStops(agent, targetRooms);
+    const first = stops[0];
+
+    inq.phase = 'INVESTIGATING';
+    inq.stops = stops;
+    inq.stopIndex = 0;
+    inq.atStop = false;
+    inq.stopTimer = 0;
+    inq.stopsCompleted = 0;
+    inq.pendingReport = null;
+    inq.bubbleQueue = [];
+    inq.bubbleIndex = 0;
+    inq.bubbleTimer = 0;
+    inq.inBubbleGap = false;
+    inq.followUpText = null;
+    inq.dismissAfterReport = false;
+    inq.pendingJobsAfterReport = [];
+    inq.waypoints = findPathToPoint(
+      { x: agent.x, z: agent.z },
+      first.target,
+      this.layout,
+      this.getIgnoredChairId(agent, first.target)
+    );
+    agent.stuckTimer = 0;
+    agent.carriedItem = 'DIGITAL_DOC';
+    agent.carryStacks = 1;
+    agent.animState = 'RUN_ERRAND';
+    agent.dialogueOverlay = { text: '🏃 Đi kiểm tra!', kind: 'STATUS' };
+  }
+
+  private computeBubbleHoldSec(text: string): number {
+    return Math.min(4.8, Math.max(2.4, 1.35 + text.length * 0.048));
+  }
+
+  private beginReportingPhase(agent: AgentSnapshot, inq: BossInquiryRuntime): void {
+    const pending = inq.pendingReport;
+    if (!pending) return;
+
+    inq.phase = 'REPORTING';
+    inq.bubbleQueue = pending.bubbles.length > 0 ? [...pending.bubbles] : ['Báo cáo xong ạ! ✅'];
+    inq.bubbleIndex = 0;
+    inq.inBubbleGap = false;
+    inq.followUpText = pending.followUp;
+    inq.dismissAfterReport = pending.dismissAfter || pending.refused;
+    inq.pendingJobsAfterReport = [...pending.pendingJobs];
+    inq.pendingReport = null;
+    inq.waypoints = [];
+    agent.carriedItem = null;
+    agent.carryStacks = 0;
+    agent.rotationY = BOSS_CAMERA_YAW;
+    agent.animState = 'TALK_TO_BOSS';
+
+    const firstBubble = inq.bubbleQueue[0];
+    inq.bubbleTimer = this.computeBubbleHoldSec(firstBubble);
+    agent.dialogueOverlay = { text: firstBubble, kind: 'DIALOGUE' };
+    this.onBossBubbleShown?.(agent.profile.id, firstBubble);
+  }
+
+  private resolveSmartReportAnchor(
+    agent: AgentSnapshot,
+    inq: BossInquiryRuntime
+  ): { anchor: Vec2; reportInPlace: boolean } {
+    const accZone = this.layout.roomZones.ACCOUNTING;
+    const accDesk = this.layout.nodes.ACCOUNTING_DESK;
+    const inAccountingRoom =
+      (agent.x >= accZone.minX &&
+        agent.x <= accZone.maxX &&
+        agent.z >= accZone.minZ &&
+        agent.z <= accZone.maxZ) ||
+      Math.hypot(agent.x - accDesk.x, agent.z - accDesk.z) <= 1.25;
+
+    // Case A: Accounting staff with a fast reply while already in Accounting reports right there
+    if (
+      agent.profile.department === 'ACCOUNTING' &&
+      inq.stopsCompleted <= 1 &&
+      inAccountingRoom
+    ) {
+      const clearSpot = resolveObstacleCollisions(
+        { x: agent.x, z: agent.z },
+        this.layout.obstacles,
+        this.layout.walkableBounds,
+        0.22
+      );
+      return { anchor: clearSpot, reportInPlace: true };
+    }
+
+    // Case B: Other staff or multi-room / slow replies report from an open corridor spot
+    const center = this.layout.nodes.CORRIDOR_CENTER;
+    const north = this.layout.nodes.CORRIDOR_NORTH;
+    const south = this.layout.nodes.CORRIDOR_SOUTH;
+    let targetCorridor = center;
+    if (inq.stopsCompleted < 2) {
+      const candidates = [center, north, south];
+      let bestDist = Infinity;
+      for (const c of candidates) {
+        const d = Math.hypot(agent.x - c.x, agent.z - c.z);
+        if (d < bestDist) {
+          bestDist = d;
+          targetCorridor = c;
+        }
+      }
+    }
+    const safeCorridor = resolveObstacleCollisions(
+      targetCorridor,
+      this.layout.obstacles,
+      this.layout.walkableBounds,
+      0.22
+    );
+    const reportInPlace = Math.hypot(agent.x - safeCorridor.x, agent.z - safeCorridor.z) < 0.55;
+    return { anchor: safeCorridor, reportInPlace };
+  }
+
+  private transitionToSmartReport(agent: AgentSnapshot, inq: BossInquiryRuntime): void {
+    const { anchor, reportInPlace } = this.resolveSmartReportAnchor(agent, inq);
+    inq.reportAnchor = anchor;
+    inq.atStop = false;
+    if (reportInPlace) {
+      agent.x = anchor.x;
+      agent.z = anchor.z;
+      this.beginReportingPhase(agent, inq);
+      return;
+    }
+    inq.phase = 'RETURNING_TO_REPORT';
+    inq.waypoints = findPathToPoint(
+      { x: agent.x, z: agent.z },
+      anchor,
+      this.layout
+    );
+    agent.dialogueOverlay = { text: '🏃 Ra báo cáo!', kind: 'STATUS' };
+  }
+
+  public startAgentThinkingInPlace(staffId: string): void {
+    const idx = this.agents.findIndex((a) => a.profile.id === staffId);
+    if (idx === -1) return;
+    if (!this.agents[idx].bossInquiry) {
+      this.summonAgentForBoss(staffId);
+    }
+    const agent = this.agents[idx];
+    const inq = agent.bossInquiry!;
+    inq.phase = 'THINKING';
+    inq.waypoints = [];
+    inq.atStop = false;
+    inq.pendingReport = null;
+    agent.rotationY = BOSS_CAMERA_YAW;
+    agent.animState = 'LOOK_UP_BOSS';
+    agent.carriedItem = null;
+    agent.carryStacks = 0;
+    agent.dialogueOverlay = { text: '💭 ...', kind: 'STATUS' };
+  }
+
+  public deliverAgentReport(
+    staffId: string,
+    payload: {
+      bubbles: string[];
+      followUp: string | null;
+      dismissAfter: boolean;
+      refused: boolean;
+      immediate?: boolean;
+      pendingJobs?: OfficeJobEvent[];
+    }
+  ): void {
+    const agent = this.agents.find((a) => a.profile.id === staffId);
+    if (!agent || !agent.bossInquiry) return;
+    const inq = agent.bossInquiry;
+
+    inq.pendingReport = {
+      bubbles: payload.bubbles,
+      followUp: payload.followUp,
+      dismissAfter: payload.dismissAfter,
+      refused: payload.refused,
+      pendingJobs: payload.pendingJobs ?? [],
+    };
+
+    if (
+      payload.refused ||
+      payload.immediate ||
+      inq.phase === 'THINKING' ||
+      inq.phase === 'SUMMONED' ||
+      inq.phase === 'FOLLOW_UP'
+    ) {
+      this.beginReportingPhase(agent, inq);
+      return;
+    }
+
+    if (inq.phase === 'INVESTIGATING' && inq.stopsCompleted >= 1) {
+      this.transitionToSmartReport(agent, inq);
+    }
+  }
+
+  public setBossInputFocused(staffId: string, focused: boolean): void {
+    const agent = this.agents.find((a) => a.profile.id === staffId);
+    if (agent?.bossInquiry) {
+      agent.bossInquiry.inputFocused = focused;
+    }
+  }
+
+  public dismissAgentFromBoss(staffId: string, farewellText?: string): void {
+    const idx = this.agents.findIndex((a) => a.profile.id === staffId);
+    if (idx === -1) return;
+    const agent = this.agents[idx];
+    if (!agent.bossInquiry) return;
+
+    if (farewellText && farewellText.trim().length > 0) {
+      agent.bossInquiry.phase = 'FAREWELL';
+      agent.bossInquiry.farewellTimer = 1.35;
+      agent.bossInquiry.pendingReport = null;
+      agent.bossInquiry.waypoints = [];
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'TALK_TO_BOSS';
+      agent.carriedItem = null;
+      agent.carryStacks = 0;
+      agent.dialogueOverlay = { text: farewellText.trim(), kind: 'DIALOGUE' };
+      this.onBossBubbleShown?.(agent.profile.id, farewellText.trim());
+      return;
+    }
+
+    this.clearBossInquiryAndSendHome(agent, idx);
+  }
+
+  private clearBossInquiryAndSendHome(agent: AgentSnapshot, agentIndex: number): void {
+    agent.bossInquiry = null;
+    agent.dialogueOverlay = null;
+    agent.postJobFollowUp = null;
+    agent.carriedItem = null;
+    agent.carryStacks = 0;
+    this.sendAgentHome(agent, agentIndex);
+  }
+
+  private stepBossInquiry(
+    agent: AgentSnapshot,
+    agentIndex: number,
+    neighbors: readonly NeighborAgentInfo[],
+    walkSpeed: number,
+    dt: number
+  ): void {
+    const inq = agent.bossInquiry!;
+    const runSpeed = walkSpeed * 1.22;
+
+    if (inq.phase === 'SUMMONED' || inq.phase === 'THINKING') {
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'LOOK_UP_BOSS';
+      return;
+    }
+
+    if (inq.phase === 'INVESTIGATING') {
+      const stop = inq.stops[inq.stopIndex];
+      if (!stop) {
+        inq.phase = 'RETURNING_TO_REPORT';
+        inq.waypoints = findPathToPoint({ x: agent.x, z: agent.z }, inq.reportAnchor, this.layout);
+        return;
+      }
+
+      if (!inq.atStop) {
+        const move = this.moveAgentToward(
+          agent,
+          inq.waypoints,
+          stop.target,
+          neighbors,
+          runSpeed,
+          dt
+        );
+        agent.animState = 'RUN_ERRAND';
+        if (move.arrived) {
+          if (inq.waypoints.length > 1) {
+            inq.waypoints.shift();
+            agent.stuckTimer = 0;
+          } else {
+            inq.waypoints = [];
+            inq.atStop = true;
+            inq.stopTimer = 0.95;
+            agent.x = stop.target.x;
+            agent.z = stop.target.z;
+            agent.rotationY = stop.facingY;
+            agent.animState = 'STAMP';
+            agent.dialogueOverlay = { text: stop.statusLabel, kind: 'STATUS' };
+
+            if (stop.colleagueId) {
+              const colleague = this.agents.find(
+                (a) =>
+                  a.profile.id === stop.colleagueId &&
+                  a.bossInquiry === null &&
+                  a.activeJob === null
+              );
+              if (colleague) {
+                colleague.rotationY = Math.atan2(agent.x - colleague.x, agent.z - colleague.z);
+                colleague.chatBubble = '💬';
+                colleague.idleMode = 'CHATTING';
+                colleague.idleTimer = 1.6;
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      inq.stopTimer -= dt;
+      agent.rotationY = stop.facingY;
+      agent.animState = 'STAMP';
+      if (inq.stopTimer > 0) return;
+
+      inq.stopsCompleted += 1;
+      inq.atStop = false;
+
+      if (inq.pendingReport) {
+        this.transitionToSmartReport(agent, inq);
+        return;
+      }
+
+      // Loop to next errand stop while waiting for AI response
+      inq.stopIndex = (inq.stopIndex + 1) % inq.stops.length;
+      const nextStop = inq.stops[inq.stopIndex];
+      inq.waypoints = findPathToPoint(
+        { x: agent.x, z: agent.z },
+        nextStop.target,
+        this.layout,
+        this.getIgnoredChairId(agent, nextStop.target)
+      );
+      agent.dialogueOverlay = { text: nextStop.statusLabel, kind: 'STATUS' };
+      return;
+    }
+
+    if (inq.phase === 'RETURNING_TO_REPORT') {
+      const move = this.moveAgentToward(
+        agent,
+        inq.waypoints,
+        inq.reportAnchor,
+        neighbors,
+        runSpeed,
+        dt
+      );
+      agent.animState = 'RUN_ERRAND';
+      if (move.arrived) {
+        if (inq.waypoints.length > 1) {
+          inq.waypoints.shift();
+          agent.stuckTimer = 0;
+        } else {
+          agent.x = inq.reportAnchor.x;
+          agent.z = inq.reportAnchor.z;
+          this.beginReportingPhase(agent, inq);
+        }
+      }
+      return;
+    }
+
+    if (inq.phase === 'REPORTING') {
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'TALK_TO_BOSS';
+      inq.bubbleTimer -= dt;
+      if (inq.bubbleTimer > 0) return;
+
+      if (!inq.inBubbleGap) {
+        if (inq.bubbleIndex < inq.bubbleQueue.length - 1) {
+          inq.inBubbleGap = true;
+          inq.bubbleTimer = 0.28;
+          agent.dialogueOverlay = null;
+          return;
+        }
+        // Finished all dialogue bubbles
+        const jobsToDispatch = inq.pendingJobsAfterReport;
+        const shouldDismiss = inq.dismissAfterReport;
+        const followUp = inq.followUpText;
+
+        if (jobsToDispatch.length > 0) {
+          agent.bossInquiry = null;
+          agent.dialogueOverlay = null;
+          agent.postJobFollowUp =
+            !shouldDismiss && followUp ? { text: followUp } : null;
+          for (const job of jobsToDispatch) {
+            this.enqueueJob(job);
+          }
+          return;
+        }
+
+        if (shouldDismiss) {
+          this.clearBossInquiryAndSendHome(agent, agentIndex);
+          return;
+        }
+
+        inq.phase = 'FOLLOW_UP';
+        inq.followUpTimer = 15;
+        inq.inputFocused = false;
+        const text = followUp || 'Sếp còn cần em kiểm tra thêm gì nữa không ạ? 🙂';
+        agent.animState = 'LOOK_UP_BOSS';
+        agent.dialogueOverlay = { text, kind: 'DIALOGUE' };
+        this.onBossBubbleShown?.(agent.profile.id, text);
+        return;
+      }
+
+      // Leaving short gap -> show next bubble
+      inq.inBubbleGap = false;
+      inq.bubbleIndex += 1;
+      const nextText = inq.bubbleQueue[inq.bubbleIndex];
+      inq.bubbleTimer = this.computeBubbleHoldSec(nextText);
+      agent.dialogueOverlay = { text: nextText, kind: 'DIALOGUE' };
+      this.onBossBubbleShown?.(agent.profile.id, nextText);
+      return;
+    }
+
+    if (inq.phase === 'FOLLOW_UP') {
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'LOOK_UP_BOSS';
+      if (!inq.inputFocused) {
+        inq.followUpTimer -= dt;
+        if (inq.followUpTimer <= 0) {
+          this.dismissAgentFromBoss(agent.profile.id, 'Không còn gì thì em về bàn làm việc ạ! 🫡');
+        }
+      }
+      return;
+    }
+
+    if (inq.phase === 'FAREWELL') {
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'TALK_TO_BOSS';
+      inq.farewellTimer -= dt;
+      if (inq.farewellTimer <= 0) {
+        this.clearBossInquiryAndSendHome(agent, agentIndex);
+      }
+    }
   }
 
   skipAll(): void {
@@ -806,6 +1465,9 @@ export class OfficeSimulationWorld {
     for (let i = 0; i < this.agents.length; i++) {
       const agent = this.agents[i];
       agent.animPhase += simDt;
+      if (agent.boopTimer > 0) {
+        agent.boopTimer = Math.max(0, agent.boopTimer - dt);
+      }
 
       const neighbors: NeighborAgentInfo[] = [];
       for (let j = 0; j < this.agents.length; j++) {
@@ -814,12 +1476,20 @@ export class OfficeSimulationWorld {
         neighbors.push({
           x: other.x,
           z: other.z,
-          isMoving: other.animState === 'WALK' || other.animState === 'CARRY_WALK',
-          isSeated: other.activeJob === null && other.idleMode === 'AT_DESK',
+          isMoving:
+            other.animState === 'WALK' ||
+            other.animState === 'CARRY_WALK' ||
+            other.animState === 'RUN_ERRAND',
+          isSeated:
+            other.activeJob === null &&
+            other.bossInquiry === null &&
+            other.idleMode === 'AT_DESK',
         });
       }
 
-      if (agent.activeJob) {
+      if (agent.bossInquiry) {
+        this.stepBossInquiry(agent, i, neighbors, walkSpeed, dt);
+      } else if (agent.activeJob) {
         this.stepAgentJob(agent, i, neighbors, walkSpeed, dt, simDt);
       } else {
         this.stepAgentIdle(agent, i, neighbors, walkSpeed, dt, simDt);
@@ -1046,6 +1716,45 @@ export class OfficeSimulationWorld {
     agent.carryStacks = 0;
     agent.approvalProgress = null;
     agent.stuckTimer = 0;
+
+    if (agent.postJobFollowUp) {
+      const followUp = agent.postJobFollowUp.text;
+      agent.postJobFollowUp = null;
+      const ws = this.getWorkstationForAgent(agentIndex);
+      const anchor = resolveObstacleCollisions(
+        { x: agent.x, z: agent.z },
+        this.layout.obstacles,
+        this.layout.walkableBounds,
+        0.2,
+        chairObstacleId(ws.stationId)
+      );
+      agent.rotationY = BOSS_CAMERA_YAW;
+      agent.animState = 'LOOK_UP_BOSS';
+      agent.dialogueOverlay = { text: followUp, kind: 'DIALOGUE' };
+      agent.bossInquiry = {
+        phase: 'FOLLOW_UP',
+        reportAnchor: anchor,
+        stops: [],
+        stopIndex: 0,
+        waypoints: [],
+        atStop: false,
+        stopTimer: 0,
+        stopsCompleted: 0,
+        pendingReport: null,
+        bubbleQueue: [],
+        bubbleIndex: 0,
+        bubbleTimer: 0,
+        inBubbleGap: false,
+        followUpText: followUp,
+        followUpTimer: 15,
+        inputFocused: false,
+        farewellTimer: 0,
+        dismissAfterReport: false,
+        pendingJobsAfterReport: [],
+      };
+      this.onBossBubbleShown?.(agent.profile.id, followUp);
+      return;
+    }
 
     if (completedEvt.tier === 'LARGE') {
       agent.idleMode = 'CELEBRATING';

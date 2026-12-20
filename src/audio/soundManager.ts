@@ -148,6 +148,14 @@ class SoundManager {
     this.playTone(587.33, 0.15, 'sine', 0.1, 0.07);
   }
 
+  playHeadBoop(): void {
+    this.playTone(420, 0.09, 'sine', 0.09, 0, 680);
+  }
+
+  playBubblePop(): void {
+    this.playTone(580, 0.055, 'sine', 0.06, 0, 740);
+  }
+
   private scheduleBgmChord(): void {
     if (!this.bgmEnabled || this.isHidden) return;
     const ctx = this.ctx;

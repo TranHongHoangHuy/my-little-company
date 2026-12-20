@@ -258,7 +258,12 @@ export class LedgerService {
 
   async createTransaction(
     input: TransactionInput,
-    options?: { tx?: ISqliteDriver; deferSideEffects?: boolean }
+    options?: {
+      tx?: ISqliteDriver;
+      deferSideEffects?: boolean;
+      preferredStaffId?: string;
+      suppressSimulationEmit?: boolean;
+    }
   ): Promise<TransactionRecord> {
     const parentTx = options?.tx;
     const executeInsert = async (tx: ISqliteDriver): Promise<TransactionRecord> => {
@@ -321,11 +326,16 @@ export class LedgerService {
     }
 
     if (!options?.deferSideEffects) {
-      const job = mapTransactionToOfficeJob(created);
+      const job = mapTransactionToOfficeJob(created, options?.preferredStaffId);
       if (this.staffStats) {
-        await this.staffStats.recordForOfficeJob(job);
+        const assignedStaffId = await this.staffStats.recordForOfficeJob(job);
+        if (!job.preferredStaffId) {
+          job.preferredStaffId = assignedStaffId;
+        }
       }
-      this.bus?.emit(job);
+      if (!options?.suppressSimulationEmit) {
+        this.bus?.emit(job);
+      }
     }
     return created;
   }

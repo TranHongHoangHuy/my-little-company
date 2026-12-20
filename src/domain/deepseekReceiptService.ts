@@ -270,7 +270,7 @@ function buildDeepSeekReceiptBody(params: AnalyzeReceiptParams, includeJsonForma
   return JSON.stringify(payload);
 }
 
-function extractDeepSeekContent(bodyText: string): string {
+export function extractDeepSeekContent(bodyText: string): string {
   let payload: DeepSeekChatCompletionResponse;
   try {
     payload = JSON.parse(bodyText || '{}') as DeepSeekChatCompletionResponse;

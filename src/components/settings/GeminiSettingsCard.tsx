@@ -239,6 +239,9 @@ export function GeminiSettingsCard() {
             {hasActiveKey ? t('gemini.statusConfigured') : t('gemini.statusNotConfigured')}
           </span>
         </div>
+        <p className="mb-2.5 text-[11px] leading-snug text-slate-500">
+          {t('staff.ask.sharedAiNote')}
+        </p>
 
         {/* Provider Switcher Tabs: Gemini vs DeepSeek */}
         <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1">

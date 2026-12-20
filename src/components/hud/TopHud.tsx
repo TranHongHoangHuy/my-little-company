@@ -16,7 +16,11 @@ import { useAppStore } from '../../store/useAppStore';
 import { registerBackHandler } from '../../utils/backNavigation';
 import { CategoryIcon } from '../common/CategoryIcon';
 
-export function TopHud() {
+interface TopHudProps {
+  autoCompact?: boolean;
+}
+
+export function TopHud({ autoCompact = false }: TopHudProps = {}) {
   const totalSummary = useAppStore((s) => s.totalSummary);
   const accounts = useAppStore((s) => s.accounts);
   const currentMonthReport = useAppStore((s) => s.currentMonthReport);
@@ -33,6 +37,14 @@ export function TopHud() {
   const { t, formatMoney, localizeAccountName } = useI18n();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [manualCompact, setManualCompact] = useState(false);
+  const isCompact = manualCompact || autoCompact;
+
+  useEffect(() => {
+    if (isCompact && drawerOpen) {
+      setDrawerOpen(false);
+    }
+  }, [isCompact, drawerOpen]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -59,12 +71,63 @@ export function TopHud() {
       ? Math.min(100, Math.max(0, ((xp - currentFloor) / (nextCeil - currentFloor)) * 100))
       : 100;
 
+  const formattedAssets = formatMoney(totalSummary.totalAssets, { hidden: hideBalance });
+  const assetsSizeClass =
+    formattedAssets.length >= 13
+      ? 'text-lg'
+      : formattedAssets.length >= 10
+        ? 'text-xl'
+        : 'text-2xl';
+
+  if (isCompact) {
+    return (
+      <header
+        className="z-20 shrink-0 px-3 pb-1.5"
+        style={{ paddingTop: 'calc(var(--sat) + 6px)' }}
+      >
+        <button
+          type="button"
+          data-testid="tophud-dynamic-island"
+          aria-label={t('hud.expandIslandAria')}
+          onClick={() => {
+            setManualCompact(false);
+            if (
+              autoCompact &&
+              typeof document !== 'undefined' &&
+              document.activeElement instanceof HTMLElement
+            ) {
+              document.activeElement.blur();
+            }
+          }}
+          className="mlc-bubble-pop mx-auto flex w-fit max-w-full items-center gap-2 rounded-full bg-slate-900/95 px-3.5 py-1.5 text-white shadow-lg ring-1 ring-white/15 transition-all duration-300 active:scale-95"
+        >
+          <span className="truncate text-xs font-extrabold tabular-nums">{formattedAssets}</span>
+          <span className="text-slate-500">•</span>
+          <span className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-white">
+            <Building2 className="h-3 w-3 text-amber-100" />
+            <span>{t('hud.levelShort', { level })}</span>
+            <span>•</span>
+            <Coins className="h-3 w-3 text-yellow-100" />
+            <span>{companyState?.coins ?? 100}</span>
+            {totalRewardBadges > 0 && (
+              <span
+                aria-label={t('hud.rewardAvailableAria')}
+                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-expense ring-2 ring-slate-900"
+              />
+            )}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+        </button>
+      </header>
+    );
+  }
+
   return (
     <header
-      className="z-20 shrink-0 px-3 pb-2"
+      className="z-20 shrink-0 px-3 pb-1.5"
       style={{ paddingTop: 'calc(var(--sat) + 10px)' }}
     >
-      <div className="rounded-3xl border border-white bg-white/95 p-3.5 shadow-md shadow-slate-900/5 backdrop-blur-md">
+      <div className="rounded-3xl border border-white bg-white/95 px-3.5 pb-2 pt-3.5 shadow-md shadow-slate-900/5 transition-all duration-300">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
@@ -95,9 +158,9 @@ export function TopHud() {
             <button
               type="button"
               onClick={() => setDrawerOpen((v) => !v)}
-              className="mt-0.5 block w-full truncate text-left text-2xl font-bold tracking-tight text-slate-900"
+              className={`mt-0.5 block w-full truncate text-left font-bold tracking-tight tabular-nums text-slate-900 ${assetsSizeClass}`}
             >
-              {formatMoney(totalSummary.totalAssets, { hidden: hideBalance })}
+              {formattedAssets}
             </button>
             {hasDebts && (
               <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-500">
@@ -244,6 +307,19 @@ export function TopHud() {
             </div>
           </div>
         )}
+
+        <button
+          type="button"
+          data-testid="tophud-collapse-btn"
+          aria-label={t('hud.collapseIslandAria')}
+          onClick={() => {
+            setDrawerOpen(false);
+            setManualCompact(true);
+          }}
+          className="mx-auto mt-1.5 flex items-center justify-center rounded-full px-4 py-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 active:scale-95"
+        >
+          <ChevronUp className="h-3.5 w-3.5" />
+        </button>
       </div>
     </header>
   );

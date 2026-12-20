@@ -151,6 +151,7 @@ export interface OfficeJobEvent {
     tone: TransactionType;
   };
   visitorKind?: 'CLIENT' | 'PARTNER';
+  preferredStaffId?: string;
   createdAt: number;
 }
 
